@@ -1360,7 +1360,7 @@ Address BBQJIT::materializePointer(Location pointerLocation, uint32_t uoffset)
     Vector<Value, 8> arguments = {
         instanceValue(),
         pointer,
-        Value::fromI64(uoffset),
+        is32Bit() ? Value::fromI32(static_cast<uint32_t>(uoffset)) : Value::fromI64(uoffset),
         value,
         timeout,
         Value::fromI32(memoryIndex)
@@ -1384,7 +1384,7 @@ Address BBQJIT::materializePointer(Location pointerLocation, uint32_t uoffset)
     Vector<Value, 8> arguments = {
         instanceValue(),
         pointer,
-        Value::fromI64(uoffset),
+        is32Bit() ? Value::fromI32(static_cast<uint32_t>(uoffset)) : Value::fromI64(uoffset),
         count,
         Value::fromI32(memoryIndex)
     };
