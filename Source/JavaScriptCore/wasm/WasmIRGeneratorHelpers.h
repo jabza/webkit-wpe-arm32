@@ -283,11 +283,11 @@ inline void emitRestoreInstanceFrameIfNeeded(CCallHelpers& jit, GPRReg currentIn
         {
             auto scratch3 = jit.scratchRegister();
             DisallowMacroScratchRegisterUsage disallowScratch(jit);
-            jit.loadPair64(scratch1, scratch2, scratch3);
+            jit.loadPairPtr(scratch1, scratch2, scratch3);
             // FIXME: This could be a PostIndexAddress.
-            jit.storePair64(scratch2, scratch3, CCallHelpers::Address(scratch1, -restoreFrameSize));
+            jit.storePairPtr(scratch2, scratch3, CCallHelpers::Address(scratch1, -static_cast<int32_t>(restoreFrameSize)));
         }
-        jit.addPtr(CCallHelpers::TrustedImm32(16), scratch1);
+        jit.addPtr(CCallHelpers::TrustedImm32(2 * sizeof(void*)), scratch1);
         // FIXME: It'd be nice to use the address scratch on ARM64 to hold the end point.
         jit.addPtr(CCallHelpers::TrustedImm32(topSourceOffsetFromFP), GPRInfo::callFrameRegister, scratch2);
         jit.branchPtr(CCallHelpers::Below, scratch1, scratch2).linkTo(loop, &jit);
@@ -318,8 +318,15 @@ inline void emitRestoreInstanceFrameIfNeeded(CCallHelpers& jit, GPRReg currentIn
     jit.storePairPtr(scratch1, scratch2, CCallHelpers::Address(MacroAssembler::framePointerRegister, restoreFrameBase));
 #endif
     // Store current instance and callee to the frame.
+#if USE(JSVALUE64)
     jit.move(CCallHelpers::TrustedImm64(g_restoreFrameCalleeBoxed), scratch1);
     jit.storePairPtr(currentInstanceReg, scratch1, CCallHelpers::Address(MacroAssembler::framePointerRegister, restoreFrameBase + static_cast<int32_t>(CallFrameSlot::codeBlock) * static_cast<int32_t>(sizeof(Register))));
+#else
+    jit.storePtr(currentInstanceReg, CCallHelpers::Address(MacroAssembler::framePointerRegister, restoreFrameBase + static_cast<int32_t>(CallFrameSlot::codeBlock) * static_cast<int32_t>(sizeof(Register))));
+    jit.move(CCallHelpers::TrustedImm32(static_cast<int32_t>(g_restoreFrameCalleeBoxed)), scratch1);
+    jit.move(CCallHelpers::TrustedImm32(JSValue::NativeCalleeTag), scratch2);
+    jit.storePairPtr(scratch1, scratch2, CCallHelpers::Address(MacroAssembler::framePointerRegister, restoreFrameBase + static_cast<int32_t>(CallFrameSlot::callee) * static_cast<int32_t>(sizeof(Register))));
+#endif
 
     // Account for the lowering of callFrameRegister we're going to do below.
     jit.addPtr(CCallHelpers::TrustedImm32(restoreFrameBase), GPRInfo::callFrameRegister, scratch1);

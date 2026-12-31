@@ -1150,6 +1150,18 @@ public:
 
     // Memory
 
+    // Whether a load or store can take this offset in its address, next to the base register.
+    static bool isValidAddressOffset(uint64_t offset)
+    {
+        if (offset > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+            return false;
+#if CPU(ARM_THUMB2)
+        return MacroAssemblerARMv7::BoundsNonDoubleWordOffset::within(static_cast<int32_t>(offset));
+#else
+        return B3::Air::Arg::isValidAddrForm(B3::Air::Move, static_cast<int32_t>(offset), Width::Width128);
+#endif
+    }
+
     inline Location emitCheckAndPreparePointer(Value pointer, uint64_t uoffset, uint32_t sizeOfOperation, uint8_t memoryIndex)
     {
         if (WTF::sumOverflows<uint64_t>(static_cast<uint64_t>(sizeOfOperation), uoffset)) {
@@ -1160,6 +1172,7 @@ public:
         ScratchScope<1, 0> scratches(*this);
         Location pointerLocation;
 
+#if USE(JSVALUE64)
         std::optional<ScratchScope<2, 0>> nonZeroMemoryScratches;
         GPRReg baseRegister = wasmBaseMemoryPointer;
         GPRReg boundsCheckingSizeRegister = wasmBoundsCheckingSizeRegister;
@@ -1174,6 +1187,7 @@ public:
                 Address(GPRInfo::wasmContextInstancePointer, JSWebAssemblyInstance::offsetOfCachedMemoryBaseSizePair(memoryIndex) + sizeof(void*)),
                 boundsCheckingSizeRegister);
         }
+#endif
 
         uint64_t boundary = static_cast<uint64_t>(sizeOfOperation) + uoffset - 1;
 
@@ -1194,10 +1208,11 @@ public:
         ASSERT(pointerLocation.isGPR());
 
 #if USE(JSVALUE32_64)
-        ScratchScope<2, 0> globals(*this);
-        GPRReg wasmBaseMemoryPointer = globals.gpr(0);
-        GPRReg wasmBoundsCheckingSizeRegister = globals.gpr(1);
-        loadWebAssemblyGlobalState(wasmBaseMemoryPointer, wasmBoundsCheckingSizeRegister);
+        // There are no pinned memory registers on 32-bit, so every memory is loaded from the instance.
+        ScratchScope<2, 0> memoryScratches(*this);
+        GPRReg baseRegister = memoryScratches.gpr(0);
+        GPRReg boundsCheckingSizeRegister = memoryScratches.gpr(1);
+        loadWebAssemblyMemory(memoryIndex, baseRegister, boundsCheckingSizeRegister);
 #endif
 
         // conservatively force bounds checking if memoryIndex != 0
@@ -2079,6 +2094,9 @@ public:
     void restoreWebAssemblyGlobalState();
 
     void loadWebAssemblyGlobalState(GPRReg wasmBaseMemoryPointer, GPRReg wasmBoundsCheckingSizeRegister);
+#if USE(JSVALUE32_64)
+    void loadWebAssemblyMemory(uint8_t memoryIndex, GPRReg baseRegister, GPRReg boundsCheckingSizeRegister);
+#endif
 
     void restoreWebAssemblyGlobalStateAfterWasmCall();
 

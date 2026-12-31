@@ -31,139 +31,72 @@
 #include "WasmBBQJIT.h"
 #include "WasmCallingConvention.h"
 #include "WasmCompilationContext.h"
+#include "WasmExceptionType.h"
 #include "WasmFunctionParser.h"
 #include "WasmLimits.h"
+#include "js/JSWebAssemblyInstance.h"
+#include <wtf/CheckedArithmetic.h>
+#include <wtf/Scope.h>
 
 namespace JSC { namespace Wasm { namespace BBQJITImpl {
 
 template<typename Functor>
-auto BBQJIT::emitCheckAndPrepareAndMaterializePointerApply(Value pointer, uint32_t uoffset, uint32_t sizeOfOperation, Functor&& functor) -> decltype(auto)
+auto BBQJIT::emitCheckAndPrepareAndMaterializePointerApply(Value pointer, uint64_t uoffset, uint32_t sizeOfOperation, uint8_t memoryIndex, Functor&& functor) -> decltype(auto)
 {
+    // Options turn off memory64 and the signaling memory on 32-bit.
+    RELEASE_ASSERT(!m_info.memory(memoryIndex).isMemory64());
+    ASSERT(m_mode == MemoryMode::BoundsChecking);
+    ASSERT(uoffset <= std::numeric_limits<uint32_t>::max());
+
     uint64_t boundary = static_cast<uint64_t>(sizeOfOperation) + uoffset - 1;
 
-    ScratchScope<1, 0> scratches(*this);
-    Location pointerLocation;
+    // There are no pinned memory registers on 32-bit, so every memory is loaded from the instance.
+    ScratchScope<2, 0> memoryScratches(*this);
+    GPRReg baseRegister = memoryScratches.gpr(0);
+    GPRReg boundsCheckingSizeRegister = memoryScratches.gpr(1);
+    loadWebAssemblyMemory(memoryIndex, baseRegister, boundsCheckingSizeRegister);
 
-    ScratchScope<2, 0> globals(*this);
-    GPRReg wasmBaseMemoryPointer = globals.gpr(0);
-    GPRReg wasmBoundsCheckingSizeRegister = globals.gpr(1);
-    loadWebAssemblyGlobalState(wasmBaseMemoryPointer, wasmBoundsCheckingSizeRegister);
+    if (boundary > std::numeric_limits<uint32_t>::max()) {
+        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.jump());
+        return functor(CCallHelpers::Address(baseRegister, 0));
+    }
 
     if (pointer.isConst()) {
-        uint64_t constantPointer = static_cast<uint64_t>(static_cast<uint32_t>(pointer.asI32()));
+        uint64_t constantPointer = static_cast<uint32_t>(pointer.asI32());
+        if (constantPointer + boundary > std::numeric_limits<uint32_t>::max()) {
+            recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.jump());
+            return functor(CCallHelpers::Address(baseRegister, 0));
+        }
+
+        m_jit.move(TrustedImm32(static_cast<uint32_t>(constantPointer + boundary)), wasmScratchGPR);
+        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, wasmScratchGPR, boundsCheckingSizeRegister));
+
         uint64_t finalOffset = constantPointer + uoffset;
-        if (!(finalOffset > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()) || !B3::Air::Arg::isValidAddrForm(B3::Air::Move, static_cast<int32_t>(finalOffset), Width::Width128))) {
-            switch (m_mode) {
-            case MemoryMode::BoundsChecking: {
-                m_jit.move(TrustedImmPtr(constantPointer + boundary), wasmScratchGPR);
-                recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, wasmScratchGPR, wasmBoundsCheckingSizeRegister));
-                break;
-            }
-            case MemoryMode::Signaling: {
-                if (uoffset >= Memory::fastMappedRedzoneBytes()) {
-                    uint64_t maximum = m_info.memory.maximum() ? m_info.memory.maximum().bytes() : std::numeric_limits<uint32_t>::max();
-                    if ((constantPointer + boundary) >= maximum)
-                        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.jump());
-                }
-                break;
-            }
-            }
-            return functor(CCallHelpers::Address(wasmBaseMemoryPointer, static_cast<int32_t>(finalOffset)));
-        }
-        // Constant pointer, but finalOffset doesn't fit in addressing mode
-        // Fold constantPointer + boundary into a single immediate for bounds checking
-        GPRReg boundsCheckReg = wasmScratchGPR;
-        if (boundary) {
-            uint64_t foldedValue = constantPointer + boundary;
-            // Check for 32-bit overflow at compile time
-            if (foldedValue > std::numeric_limits<uint32_t>::max()) {
-                // Overflow occurred - unconditional throw
-                recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.jump());
-            } else {
-                m_jit.move(TrustedImm32(foldedValue), boundsCheckReg);
-                switch (m_mode) {
-                case MemoryMode::BoundsChecking: {
-                    recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, boundsCheckReg, wasmBoundsCheckingSizeRegister));
-                    break;
-                }
-                case MemoryMode::Signaling: {
-                    if (uoffset >= Memory::fastMappedRedzoneBytes()) {
-                        uint64_t maximum = m_info.memory.maximum() ? m_info.memory.maximum().bytes() : std::numeric_limits<uint32_t>::max();
-                        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, boundsCheckReg, TrustedImmPtr(static_cast<int64_t>(maximum))));
-                    }
-                    break;
-                }
-                }
-            }
-        } else {
-            switch (m_mode) {
-            case MemoryMode::BoundsChecking:
-                m_jit.move(TrustedImm32(constantPointer), boundsCheckReg);
-                recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, boundsCheckReg, wasmBoundsCheckingSizeRegister));
-                break;
-            case MemoryMode::Signaling:
-                if (uoffset >= Memory::fastMappedRedzoneBytes()) {
-                    uint64_t maximum = m_info.memory.maximum() ? m_info.memory.maximum().bytes() : std::numeric_limits<uint32_t>::max();
-                    m_jit.move(TrustedImm32(constantPointer), boundsCheckReg);
-                    recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, boundsCheckReg, TrustedImmPtr(static_cast<int64_t>(maximum))));
-                }
-                break;
-            }
-        }
-        // Use original constantPointer (not folded) for address calculation
-        m_jit.add32(TrustedImm32(constantPointer), wasmBaseMemoryPointer, wasmScratchGPR);
-        if (static_cast<uint64_t>(uoffset) > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()) || !B3::Air::Arg::isValidAddrForm(B3::Air::Move, static_cast<int32_t>(uoffset), Width::Width128)) {
-            m_jit.addPtr(TrustedImmPtr(static_cast<int64_t>(uoffset)), wasmScratchGPR);
-            return functor(Address(wasmScratchGPR));
-        }
-        return functor(Address(wasmScratchGPR, static_cast<int32_t>(uoffset)));
-    } else
-        pointerLocation = loadIfNecessary(pointer);
-    ASSERT(pointerLocation.isGPR());
-
-    GPRReg pointerReg = pointerLocation.asGPR();
-    switch (m_mode) {
-    case MemoryMode::BoundsChecking: {
-        // We're not using signal handling only when the memory is not shared.
-        // Regardless of signaling, we must check that no memory access exceeds the current memory size.
-        if (boundary) {
-            m_jit.add32(TrustedImm32(boundary), pointerReg, wasmScratchGPR);
-            recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branch32(RelationalCondition::Below, wasmScratchGPR, pointerReg));
-            recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, wasmScratchGPR, wasmBoundsCheckingSizeRegister));
-        } else
-            recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, pointerReg, wasmBoundsCheckingSizeRegister));
-        break;
-    }
-
-    case MemoryMode::Signaling: {
-        // We've virtually mapped 4GiB+redzone for this memory. Only the user-allocated pages are addressable, contiguously in range [0, current],
-        // and everything above is mapped PROT_NONE. We don't need to perform any explicit bounds check in the 4GiB range because WebAssembly register
-        // memory accesses are 32-bit. However WebAssembly register + offset accesses perform the addition in 64-bit which can push an access above
-        // the 32-bit limit (the offset is unsigned 32-bit). The redzone will catch most small offsets, and we'll explicitly bounds check any
-        // register + large offset access. We don't think this will be generated frequently.
-        //
-        // We could check that register + large offset doesn't exceed 4GiB+redzone since that's technically the limit we need to avoid overflowing the
-        // PROT_NONE region, but it's better if we use a smaller immediate because it can codegens better. We know that anything equal to or greater
-        // than the declared 'maximum' will trap, so we can compare against that number. If there was no declared 'maximum' then we still know that
-        // any access equal to or greater than 4GiB will trap, no need to add the redzone.
-        if (uoffset >= Memory::fastMappedRedzoneBytes()) {
-            uint64_t maximum = m_info.memory.maximum() ? m_info.memory.maximum().bytes() : std::numeric_limits<uint32_t>::max();
-            if (boundary) {
-                m_jit.add32(TrustedImm32(boundary), pointerReg, wasmScratchGPR);
-                recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, wasmScratchGPR, TrustedImmPtr(static_cast<int64_t>(maximum))));
-            } else
-                recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, pointerReg, TrustedImmPtr(static_cast<int64_t>(maximum))));
-        }
-        break;
-    }
-    }
-    m_jit.add32(pointerReg, wasmBaseMemoryPointer, wasmScratchGPR);
-
-    if (static_cast<uint64_t>(uoffset) > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()) || !B3::Air::Arg::isValidAddrForm(B3::Air::Move, static_cast<int32_t>(uoffset), Width::Width128)) {
-        m_jit.addPtr(TrustedImmPtr(static_cast<int64_t>(uoffset)), wasmScratchGPR);
+        if (isValidAddressOffset(finalOffset))
+            return functor(CCallHelpers::Address(baseRegister, static_cast<int32_t>(finalOffset)));
+        m_jit.add32(TrustedImm32(static_cast<uint32_t>(finalOffset)), baseRegister, wasmScratchGPR);
         return functor(Address(wasmScratchGPR));
     }
-    return functor(Address(wasmScratchGPR, static_cast<int32_t>(uoffset)));
+
+    Location pointerLocation = loadIfNecessary(pointer);
+    ASSERT(pointerLocation.isGPR());
+    GPRReg pointerReg = pointerLocation.asGPR();
+
+    // Regardless of the memory's kind, we must check that no memory access exceeds the current memory size.
+    if (boundary) {
+        // The sum can pass 4 GiB, which 32 bits don't hold: a carry is out of bounds too.
+        m_jit.add32(TrustedImm32(static_cast<uint32_t>(boundary)), pointerReg, wasmScratchGPR);
+        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branch32(RelationalCondition::Below, wasmScratchGPR, pointerReg));
+        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, wasmScratchGPR, boundsCheckingSizeRegister));
+    } else
+        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, pointerReg, boundsCheckingSizeRegister));
+
+    m_jit.add32(pointerReg, baseRegister, wasmScratchGPR);
+    if (isValidAddressOffset(uoffset))
+        return functor(Address(wasmScratchGPR, static_cast<int32_t>(uoffset)));
+
+    m_jit.add32(TrustedImm32(static_cast<uint32_t>(uoffset)), wasmScratchGPR);
+    return functor(Address(wasmScratchGPR));
 }
 
 #define PREPARE_FOR_MOD_OR_DIV
@@ -276,7 +209,7 @@ void BBQJIT::emitModOrDiv(Value& lhs, Location lhsLocation, Value& rhs, Location
     auto lhsArg = Value::pinned(argType, lhsLocation);
     auto rhsArg = Value::pinned(argType, rhsLocation);
     consume(result);
-    emitCCall(modOrDiv, Vector<Value, 8> { lhsArg, rhsArg }, result);
+    emitCCall(modOrDiv, std::array { lhsArg, rhsArg }, result);
 }
 
 #define PREPARE_FOR_SHIFT
@@ -289,11 +222,12 @@ void BBQJIT::emitShuffleMove(Vector<Value, N, OverflowHandler>& srcVector, Vecto
     if (srcLocation == dst)
         return; // Easily eliminate redundant moves here.
 
+    uint32_t dstSize = srcVector[index].size();
     statusVector[index] = ShuffleStatus::BeingMoved;
     for (unsigned i = 0; i < srcVector.size(); i ++) {
         // This check should handle constants too - constants always have location None, and no
         // dst should ever be a constant. But we assume that's asserted in the caller.
-        auto aliasesDst = [&] (Location loc) -> bool {
+        auto aliasesDst = [&] (Location loc, uint32_t size) -> bool {
             if (loc.isGPR()) {
                 if (dst.isGPR2())
                     return loc.asGPR() == dst.asGPRhi() || loc.asGPR() == dst.asGPRlo();
@@ -305,9 +239,9 @@ void BBQJIT::emitShuffleMove(Vector<Value, N, OverflowHandler>& srcVector, Vecto
                         || loc.asGPRlo() == dst.asGPRhi() || loc.asGPRlo() == dst.asGPRlo();
                 }
             }
-            return loc == dst;
+            return Location::rangesOverlap(loc, size, dst, dstSize);
         };
-        if (aliasesDst(locationOf(srcVector[i]))) {
+        if (aliasesDst(locationOf(srcVector[i]), srcVector[i].size())) {
             switch (statusVector[i]) {
             case ShuffleStatus::ToMove:
                 emitShuffleMove(srcVector, dstVector, statusVector, i);
@@ -333,25 +267,26 @@ void BBQJIT::emitShuffleMove(Vector<Value, N, OverflowHandler>& srcVector, Vecto
     statusVector[index] = ShuffleStatus::Moved;
 }
 
-template<typename Func, size_t N>
-void BBQJIT::emitCCall(Func function, const Vector<Value, N>& arguments)
+template<typename Func>
+void BBQJIT::emitCCall(Func function, std::span<const Value> arguments)
 {
     // Currently, we assume the Wasm calling convention is the same as the C calling convention
     Vector<Type, 16> resultTypes;
     auto argumentTypes = WTF::map<16>(arguments, [](auto& value) {
         return Type { value.type(), 0u };
     });
-    RefPtr<TypeDefinition> functionType = TypeInformation::typeDefinitionForFunction(resultTypes, argumentTypes);
-    CallInformation callInfo = cCallingConventionArmThumb2().callInformationFor(*functionType, CallRole::Caller);
+    Ref<const RTT> functionRTT = TypeInformation::rttForFunction(resultTypes, argumentTypes);
+    CallInformation callInfo = cCallingConventionArmThumb2().callInformationFor(functionRTT.get(), CallRole::Caller);
     Checked<int32_t> calleeStackSize = WTF::roundUpToMultipleOf<stackAlignmentBytes()>(callInfo.headerAndArgumentStackSizeInBytes);
-    m_maxCalleeStackSize = std::max<int>(calleeStackSize, m_maxCalleeStackSize);
+    m_maxCalleeStackSizeForValidation = std::max<uint32_t>(calleeStackSize, m_maxCalleeStackSizeForValidation);
+    ASSERT(static_cast<uint32_t>(alignedFrameSize(m_maxCalleeStackSizeForValidation + m_frameSizeForValidation)) <= m_frameSize);
 
     // Prepare wasm operation calls.
     m_jit.prepareWasmCallOperation(GPRInfo::wasmContextInstancePointer);
 
     // Preserve caller-saved registers and other info
     prepareForExceptions();
-    saveValuesAcrossCallAndPassArguments(arguments, callInfo, *functionType);
+    saveValuesAcrossCallAndPassArguments(arguments, callInfo, functionRTT.get());
 
     // Materialize address of native function and call register
     void* taggedFunctionPtr = tagCFunctionPtr<void*, OperationPtrTag>(function);
@@ -359,8 +294,8 @@ void BBQJIT::emitCCall(Func function, const Vector<Value, N>& arguments)
     m_jit.call(wasmScratchGPR, OperationPtrTag);
 }
 
-template<typename Func, size_t N>
-void BBQJIT::emitCCall(Func function, const Vector<Value, N>& arguments, Value& result)
+template<typename Func>
+void BBQJIT::emitCCall(Func function, std::span<const Value> arguments, Value& result)
 {
     ASSERT(result.isTemp());
 
@@ -370,17 +305,18 @@ void BBQJIT::emitCCall(Func function, const Vector<Value, N>& arguments, Value& 
         return Type { value.type(), 0u };
     });
 
-    RefPtr<TypeDefinition> functionType = TypeInformation::typeDefinitionForFunction(resultTypes, argumentTypes);
-    CallInformation callInfo = cCallingConventionArmThumb2().callInformationFor(*functionType, CallRole::Caller);
+    Ref<const RTT> functionRTT = TypeInformation::rttForFunction(resultTypes, argumentTypes);
+    CallInformation callInfo = cCallingConventionArmThumb2().callInformationFor(functionRTT.get(), CallRole::Caller);
     Checked<int32_t> calleeStackSize = WTF::roundUpToMultipleOf<stackAlignmentBytes()>(callInfo.headerAndArgumentStackSizeInBytes);
-    m_maxCalleeStackSize = std::max<int>(calleeStackSize, m_maxCalleeStackSize);
+    m_maxCalleeStackSizeForValidation = std::max<uint32_t>(calleeStackSize, m_maxCalleeStackSizeForValidation);
+    ASSERT(static_cast<uint32_t>(alignedFrameSize(m_maxCalleeStackSizeForValidation + m_frameSizeForValidation)) <= m_frameSize);
 
     // Prepare wasm operation calls.
     m_jit.prepareWasmCallOperation(GPRInfo::wasmContextInstancePointer);
 
     // Preserve caller-saved registers and other info
     prepareForExceptions();
-    saveValuesAcrossCallAndPassArguments(arguments, callInfo, *functionType);
+    saveValuesAcrossCallAndPassArguments(arguments, callInfo, functionRTT.get());
 
     // Materialize address of native function and call register
     void* taggedFunctionPtr = tagCFunctionPtr<void*, OperationPtrTag>(function);

@@ -221,7 +221,7 @@ public:
     friend class Callee;
     friend class JSC::LLIntOffsetsExtractor;
 
-    static constexpr size_t restoreFrameSizeInBytes = (static_cast<size_t>(CallFrameSlot::callee) + 1) * sizeof(Register);
+    static constexpr size_t restoreFrameSizeInBytes = WTF::roundUpToMultipleOf<stackAlignmentBytes()>((static_cast<size_t>(CallFrameSlot::callee) + 1) * sizeof(Register));
 
     static RestoreFrameCallee& singleton();
 
