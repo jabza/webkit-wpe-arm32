@@ -183,7 +183,13 @@ public:
 
     void alignStackPreFunctionCall()
     {
-#if CPU(X86_64)
+#if CPU(ARM_THUMB2)
+        RELEASE_ASSERT(!m_hasFunctionCallPadding);
+        if (m_offsetFromTop % 8) {
+            m_hasFunctionCallPadding = true;
+            m_assembler.addPtrNoFlags(JSC::MacroAssembler::TrustedImm32(-stackUnitInBytes()), JSC::MacroAssembler::stackPointerRegister);
+        }
+#elif CPU(X86_64)
         RELEASE_ASSERT(!m_hasFunctionCallPadding);
         unsigned topAlignment = stackUnitInBytes();
         if ((topAlignment + m_offsetFromTop) % 16) {
@@ -195,7 +201,7 @@ public:
 
     void unalignStackPostFunctionCall()
     {
-#if CPU(X86_64)
+#if CPU(X86_64) || CPU(ARM_THUMB2)
         if (m_hasFunctionCallPadding) {
             m_assembler.addPtrNoFlags(JSC::MacroAssembler::TrustedImm32(stackUnitInBytes()), JSC::MacroAssembler::stackPointerRegister);
             m_hasFunctionCallPadding = false;

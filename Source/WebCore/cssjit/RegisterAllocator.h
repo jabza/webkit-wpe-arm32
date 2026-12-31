@@ -72,6 +72,24 @@ static constexpr std::array<JSC::MacroAssembler::RegisterID, 4> calleeSavedRegis
     JSC::X86Registers::r14,
     JSC::X86Registers::r15
 };
+#elif CPU(ARM_THUMB2)
+static constexpr std::array<JSC::MacroAssembler::RegisterID, 4> callerSavedRegisters {
+    JSC::ARMRegisters::r0,
+    JSC::ARMRegisters::r1,
+    JSC::ARMRegisters::r2,
+    JSC::ARMRegisters::r3,
+};
+static constexpr std::array<JSC::MacroAssembler::RegisterID, 6> calleeSavedRegisters {
+    JSC::ARMRegisters::r4,
+    JSC::ARMRegisters::r5,
+    JSC::ARMRegisters::r8,
+    JSC::ARMRegisters::r9,
+    JSC::ARMRegisters::r10,
+    JSC::ARMRegisters::r11,
+};
+// Only used for three register-to-register moves (swapping call arguments), which never touch the
+// MacroAssembler's own scratch use of ip.
+static const JSC::MacroAssembler::RegisterID tempRegister = JSC::ARMRegisters::ip;
 #else
 #error RegisterAllocator has no defined registers for the architecture.
 #endif
@@ -176,6 +194,9 @@ public:
         return (registerID >= JSC::X86Registers::eax && registerID <= JSC::X86Registers::edx)
             || (registerID >= JSC::X86Registers::esi && registerID <= JSC::X86Registers::r10)
             || (registerID >= JSC::X86Registers::r12 && registerID <= JSC::X86Registers::r15);
+#elif CPU(ARM_THUMB2)
+        return (registerID >= JSC::ARMRegisters::r0 && registerID <= JSC::ARMRegisters::r5)
+            || (registerID >= JSC::ARMRegisters::r8 && registerID <= JSC::ARMRegisters::r11);
 #else
 #error RegisterAllocator does not define the valid register range for the current architecture.
 #endif
@@ -189,6 +210,8 @@ public:
 #elif CPU(X86_64)
         return (registerID >= JSC::X86Registers::eax && registerID <= JSC::X86Registers::edx)
             || (registerID >= JSC::X86Registers::esi && registerID <= JSC::X86Registers::r10);
+#elif CPU(ARM_THUMB2)
+        return registerID >= JSC::ARMRegisters::r0 && registerID <= JSC::ARMRegisters::r3;
 #else
 #error RegisterAllocator does not define the valid caller saved register range for the current architecture.
 #endif

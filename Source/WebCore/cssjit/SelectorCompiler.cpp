@@ -623,6 +623,9 @@ private:
     bool generatePrologue();
     void generateEpilogue(StackAllocator&);
     StackAllocator::StackReferenceVector m_prologueStackReferences;
+#if CPU(ARM_THUMB2)
+    StackAllocator::StackReferenceVector m_macroAssemblerRegistersStackReferences;
+#endif
 
     Assembler m_assembler;
     RegisterAllocator m_registerAllocator;
@@ -1888,6 +1891,22 @@ void computeBacktrackingMemoryRequirements(SelectorFragmentList& selectorFragmen
 
 inline SelectorCompilationStatus SelectorCodeGenerator::compile(JSC::MacroAssemblerCodeRef<JSC::CSSSelectorPtrTag>& codeRef)
 {
+#if CPU(ARM_THUMB2)
+    // WEBKIT_DISABLE_CSS_JIT=1 leaves every selector to the C++ checker, to tell this compiler's faults from others.
+    static const bool disabled = [] {
+        const char* value = getenv("WEBKIT_DISABLE_CSS_JIT");
+        return value && *value && *value != '0';
+    }();
+    if (disabled)
+        return SelectorCompilationStatus::CannotCompile;
+#endif
+    if (m_functionType == FunctionType::SimpleSelectorChecker || m_functionType == FunctionType::SelectorCheckerWithCheckingContext) {
+        // ARMv7 has only 10 registers to give; the allocator would crash on a selector that needs more.
+        computeBacktrackingMemoryRequirements(m_selectorFragments);
+        if (m_selectorFragments.registerRequirements > maximumRegisterCount)
+            return SelectorCompilationStatus::CannotCompile;
+    }
+
     switch (m_functionType) {
     case FunctionType::SimpleSelectorChecker:
     case FunctionType::SelectorCheckerWithCheckingContext:
@@ -2325,12 +2344,23 @@ void computeBacktrackingInformation(SelectorFragmentList& selectorFragments, uns
     }
 }
 
-inline void NODELETE SelectorCodeGenerator::pushMacroAssemblerRegisters()
+inline void SelectorCodeGenerator::pushMacroAssemblerRegisters()
 {
+#if CPU(ARM_THUMB2)
+    // r6 belongs to the ARMv7 MacroAssembler (addressTempRegister) and is callee saved in the AAPCS.
+    Vector<JSC::MacroAssembler::RegisterID, 1> macroAssemblerRegisters({ JSC::ARMRegisters::r6 });
+    m_macroAssemblerRegistersStackReferences = m_stackAllocator.push(macroAssemblerRegisters);
+#endif
 }
 
-inline void NODELETE SelectorCodeGenerator::popMacroAssemblerRegisters(StackAllocator&)
+inline void SelectorCodeGenerator::popMacroAssemblerRegisters(StackAllocator& stackAllocator)
 {
+#if CPU(ARM_THUMB2)
+    Vector<JSC::MacroAssembler::RegisterID, 1> macroAssemblerRegisters({ JSC::ARMRegisters::r6 });
+    stackAllocator.pop(m_macroAssemblerRegistersStackReferences, macroAssemblerRegisters);
+#else
+    UNUSED_PARAM(stackAllocator);
+#endif
 }
 
 inline bool SelectorCodeGenerator::generatePrologue()
@@ -2339,6 +2369,12 @@ inline bool SelectorCodeGenerator::generatePrologue()
     Vector<JSC::MacroAssembler::RegisterID, 2> prologueRegisters;
     prologueRegisters.append(JSC::ARM64Registers::lr);
     prologueRegisters.append(JSC::ARM64Registers::fp);
+    m_prologueStackReferences = m_stackAllocator.push(prologueRegisters);
+    return true;
+#elif CPU(ARM_THUMB2)
+    Vector<JSC::MacroAssembler::RegisterID, 2> prologueRegisters;
+    prologueRegisters.append(JSC::ARMRegisters::lr);
+    prologueRegisters.append(JSC::ARMRegisters::r7);
     m_prologueStackReferences = m_stackAllocator.push(prologueRegisters);
     return true;
 #elif CPU(X86_64)
@@ -2356,6 +2392,9 @@ inline void SelectorCodeGenerator::generateEpilogue(StackAllocator& stackAllocat
 {
 #if CPU(ARM64)
     Vector<JSC::MacroAssembler::RegisterID, 2> prologueRegisters({ JSC::ARM64Registers::lr, JSC::ARM64Registers::fp });
+    stackAllocator.pop(m_prologueStackReferences, prologueRegisters);
+#elif CPU(ARM_THUMB2)
+    Vector<JSC::MacroAssembler::RegisterID, 2> prologueRegisters({ JSC::ARMRegisters::lr, JSC::ARMRegisters::r7 });
     stackAllocator.pop(m_prologueStackReferences, prologueRegisters);
 #elif CPU(X86_64)
     if (shouldDumpCSSJITDisassembly()) {
@@ -3005,6 +3044,14 @@ Assembler::Jump SelectorCodeGenerator::modulo(Assembler::ResultCondition conditi
 
     LocalRegister resultRegister(m_registerAllocator);
     m_assembler.m_assembler.sdiv<32>(resultRegister, inputDividend, divisorRegister);
+    m_assembler.mul32(divisorRegister, resultRegister);
+    return m_assembler.branchSub32(condition, inputDividend, resultRegister, resultRegister);
+#elif CPU(ARM_THUMB2)
+    LocalRegister divisorRegister(m_registerAllocator);
+    m_assembler.move(Assembler::TrustedImm32(divisor), divisorRegister);
+
+    LocalRegister resultRegister(m_registerAllocator);
+    m_assembler.m_assembler.sdiv(resultRegister, inputDividend, divisorRegister);
     m_assembler.mul32(divisorRegister, resultRegister);
     return m_assembler.branchSub32(condition, inputDividend, resultRegister, resultRegister);
 #elif CPU(X86_64)
