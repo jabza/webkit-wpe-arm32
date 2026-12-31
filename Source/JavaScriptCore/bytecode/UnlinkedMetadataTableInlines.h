@@ -137,6 +137,12 @@ ALWAYS_INLINE RefPtr<MetadataTable> UnlinkedMetadataTable::link()
     }
     // FIXME: Is this needed since we'll clear the data in the CodeBlock Constructor... Plus I could see caching value profiles being profitable.
     memset(buffer, 0, valueProfileSize);
+#if USE(JSVALUE32_64)
+    // The empty value isn't all zeros here: zeros are the double 0.0, and every value profile
+    // that hasn't seen a value yet would count as one that has seen a double.
+    for (unsigned offset = 0; offset < valueProfileSize; offset += sizeof(ValueProfile))
+        new (NotNull, buffer + offset) ValueProfile();
+#endif
     memset(buffer + valueProfileSize + sizeof(LinkingData) + offsetTableSize, 0, totalSize - offsetTableSize - valueProfileSize);
     return adoptRef(*new (buffer + valueProfileSize + sizeof(LinkingData)) MetadataTable(*this));
 }
