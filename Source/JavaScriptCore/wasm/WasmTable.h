@@ -182,7 +182,9 @@ private:
     JSWebAssemblyInstanceWeakCGSet m_instances;
 };
 
+#if CPU(ADDRESS64)
 static_assert(sizeof(FuncRefTable::Function) == sizeof(void*) * 4);
+#endif
 
 } } // namespace JSC::Wasm
 

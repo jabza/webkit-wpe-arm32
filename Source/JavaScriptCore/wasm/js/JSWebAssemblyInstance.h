@@ -103,11 +103,26 @@ public:
 
     JSWebAssemblyMemory* memory(unsigned i) const { return m_memories[i].get(); }
 
+    static size_t boundsCheckingSize(Wasm::Memory& memory)
+    {
+#if CPU(ARM)
+        // Shared memory requires signaling memory which is not available on ARMv7 yet. In order to
+        // get more of the test suite to run, we can still use a shared memory by using bounds
+        // checking, by using the actual size here, but this means we cannot grow the shared memory
+        // safely in case it's used by multiple threads. Once the signal handler are available, this
+        // should use mappedCapacity() like other platforms, and at that point growing the shared
+        // memory will be safe.
+        return memory.size();
+#else
+        return memory.mappedCapacity();
+#endif
+    }
+
     void updateCachedMemoryBaseSizePair(unsigned i)
     {
         cachedMemoryBaseSizePairs()[i] = {
             m_memories[i]->basePointer(),
-            m_memories[i]->mappedCapacity()
+            boundsCheckingSize(m_memories[i]->memory())
         };
     }
 
@@ -216,11 +231,7 @@ public:
             for (unsigned i = 0; i < m_moduleInformation->memoryCount(); i++) {
                 cachedMemoryBaseSizePairs()[i] = {
                     m_memories[i]->basePointer(),
-#if CPU(ARM)
-                    m_memories[i]->size();
-#else
-                    m_memories[i]->mappedCapacity()
-#endif
+                    boundsCheckingSize(m_memories[i]->memory())
                 };
             }
             m_cachedMemory0Size = m_memories[0]->memory().size();
