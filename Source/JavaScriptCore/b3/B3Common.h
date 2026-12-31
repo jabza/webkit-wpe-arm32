@@ -27,7 +27,7 @@
 
 #include <wtf/Platform.h>
 
-#if ENABLE(B3_JIT)
+#if ENABLE(B3_JIT) || ENABLE(WEBASSEMBLY_BBQJIT)
 
 #include <JavaScriptCore/CPU.h>
 #include <JavaScriptCore/GPRInfo.h>
@@ -124,4 +124,4 @@ GPRReg NODELETE extendedOffsetAddrRegister();
 
 } } // namespace JSC::B3
 
-#endif // ENABLE(B3_JIT)
+#endif // ENABLE(B3_JIT) || ENABLE(WEBASSEMBLY_BBQJIT)

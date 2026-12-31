@@ -1948,4 +1948,20 @@ template<> struct HashTraits<JSC::B3::Air::Arg> : SimpleClassHashTraits<JSC::B3:
 IGNORE_RETURN_TYPE_WARNINGS_END
 #endif
 
+#elif ENABLE(WEBASSEMBLY)
+
+#include "MacroAssembler.h"
+
+namespace JSC { namespace B3 { namespace Air {
+
+// The WebAssembly parser hands the relation of a SIMD comparison on as an Air::Arg. Platforms
+// without B3 have no SIMD tier that would read it, so an empty argument is all they need.
+class Arg {
+public:
+    static Arg relCond(MacroAssembler::RelationalCondition) { return { }; }
+    static Arg doubleCond(MacroAssembler::DoubleCondition) { return { }; }
+};
+
+} } } // namespace JSC::B3::Air
+
 #endif // ENABLE(B3_JIT)
