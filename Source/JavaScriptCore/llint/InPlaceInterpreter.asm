@@ -1196,7 +1196,11 @@ end
     btpnz t3, (constexpr CallLinkInfo::polymorphicCalleeMask), .found
 
 .notfound:
+if ARMv7
+    leap (_llint_default_call_trampoline), t5
+else
     pcrtoaddr _llint_default_call_trampoline, t5
+end
     loadp CallLinkInfo::m_codeBlock[t2], t3
     storep t3, (CodeBlock - CallerFrameAndPCSize)[sp]
     call _llint_default_call_trampoline
@@ -1289,6 +1293,9 @@ macro handleDebuggerTrapIfNeeded()
 end
 
 op(wasm_ipint_check_debugger_hook_and_throw_trap, macro ()
+if ARMv7
+    break # handleDebuggerTrapIfNeededAndThrowWasmTrap() doesn't come here: no WasmDebugger, no IPInt instructions.
+else
     handleDebuggerTrapIfNeeded()
     # r0 == 0 i.e. DebuggerTrapStatus::ResolvedByDebugger i.e. this was purely a debugger trap / breakpoint,
     #              and has been handled.  We should continue executing because it's not a Wasm trap.
@@ -1298,6 +1305,7 @@ op(wasm_ipint_check_debugger_hook_and_throw_trap, macro ()
     jmp _wasm_throw_from_slow_path_trampoline
 .continue:
     nextIPIntInstruction()
+end
 end)
 
 op(wasm_throw_from_slow_path_trampoline, macro ()
@@ -1336,7 +1344,9 @@ op(wasm_throw_from_fault_handler_trampoline_reg_instance, macro ()
     # Exception type comes from instance->m_exception; copy to CFR slot for handle_debugger_trap_if_needed.
     loadi JSWebAssemblyInstance::m_exception[wasmInstance], t0
     storei t0, ArgumentCountIncludingThis + PayloadOffset[cfr]
+if not ARMv7 # No WasmDebugger there, and PC and MC aren't callee saves.
     handleDebuggerTrapIfNeeded()
+end
 
     move wasmInstance, a2
     loadp JSWebAssemblyInstance::m_vm[a2], a0
@@ -1352,8 +1362,29 @@ op(wasm_throw_from_fault_handler_trampoline_reg_instance, macro ()
     jumpToException()
 end)
 
+if ARMv7
+# InPlaceInterpreter64.asm has these for the others.
+const IPIntCalleeSaveSpaceMCPC = -8
+const IPIntCalleeSaveSpaceWI = -12
+
+macro saveIPIntRegisters()
+    # NOTE: We intentionally don't restore memoryBase and boundsCheckingSize here. These are saved
+    # and restored when entering Wasm by the JSToWasm wrapper and changes to them are meant
+    # to be observable within the same Wasm module.
+    subp IPIntCalleeSaveSpaceStackAligned, sp
+    store2ia MC, PC, IPIntCalleeSaveSpaceMCPC[cfr]
+    storep wasmInstance, IPIntCalleeSaveSpaceWI[cfr]
+end
+
+macro restoreIPIntRegisters()
+    load2ia IPIntCalleeSaveSpaceMCPC[cfr], MC, PC
+    loadp IPIntCalleeSaveSpaceWI[cfr], wasmInstance
+    addp IPIntCalleeSaveSpaceStackAligned, sp
+end
+end
+
 op(ipint_entry, macro()
-if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
+if WEBASSEMBLY and (ARM64 or ARM64E or X86_64)
     preserveCallerPCAndCFR()
     saveIPIntRegisters()
     storep wasmInstance, CodeBlock[cfr]
@@ -1362,12 +1393,24 @@ if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
     storep ws0, UnboxedWasmCalleeStackSlot[cfr]
 
 ipintEntry()
+elsif WEBASSEMBLY and ARMv7
+    # IPInt isn't implemented here and Options::useWasmIPInt() is always false, so the first call of
+    # every function waits for its BBQ code and continues there. No instruction is interpreted.
+    preserveCallerPCAndCFR()
+    saveIPIntRegisters()
+    storep wasmInstance, CodeBlock[cfr]
+    loadp Callee[cfr], ws0
+    unboxWasmCallee(ws0, ws1)
+    storep ws0, UnboxedWasmCalleeStackSlot[cfr]
+    checkStackOverflow(ws0, t4)
+    ipintPrologueOSR(500000)
+    break
 else
     break
 end
 end)
 
-if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
+if WEBASSEMBLY and (ARM64 or ARM64E or X86_64)
 .ipint_entry_end_local:
     loadp UnboxedWasmCalleeStackSlot[cfr], MC
     loadp Wasm::IPIntCallee::m_localInitBytecode + VectorBufferOffset[MC], MC
@@ -1380,12 +1423,7 @@ if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
 
     loadp CodeBlock[cfr], wasmInstance
     # OSR Check
-if ARMv7
-    ipintPrologueOSR(500000) # FIXME: support IPInt.
-    break
-else
     ipintPrologueOSR(5)
-end
     move cfr, a1
     operationCall(macro() cCall2(_ipint_extern_prepare_function_body) end)
     move r0, ws0
@@ -1490,7 +1528,7 @@ end
 end)
 
 op(ipint_table_catch_entry, macro()
-if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
+if WEBASSEMBLY and (ARM64 or ARM64E or X86_64)
     ipintCatchCommon()
 
     # push arguments but no ref: sp in a2, call normal operation
@@ -1508,7 +1546,7 @@ end
 end)
 
 op(ipint_table_catch_ref_entry, macro()
-if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
+if WEBASSEMBLY and (ARM64 or ARM64E or X86_64)
     ipintCatchCommon()
 
     # push both arguments and ref
@@ -1526,7 +1564,7 @@ end
 end)
 
 op(ipint_table_catch_all_entry, macro()
-if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
+if WEBASSEMBLY and (ARM64 or ARM64E or X86_64)
     ipintCatchCommon()
 
     # do nothing: 0 in sp for no arguments, call normal operation
@@ -1544,7 +1582,7 @@ end
 end)
 
 op(ipint_table_catch_allref_entry, macro()
-if WEBASSEMBLY and (ARM64 or ARM64E or X86_64 or ARMv7)
+if WEBASSEMBLY and (ARM64 or ARM64E or X86_64)
     ipintCatchCommon()
 
     # push only the ref
@@ -1765,6 +1803,41 @@ macro createArtificialFrame()
     storep cfr, [sp]
     move sp, cfr
 end
+
+if ARMv7
+# JSPI isn't implemented here and Options::useJSPI() is always false.
+
+macro unimplementedJSPIFunction(name)
+    global _%name%
+    _%name%:
+    break
+end
+
+unimplementedJSPIFunction(relocateJITReturnPC)
+unimplementedJSPIFunction(relocate_jit_return_pc_return_location)
+unimplementedJSPIFunction(relocate_jit_return_pc_trampoline)
+unimplementedJSPIFunction(getSentinelFrameReturnPC)
+unimplementedJSPIFunction(get_sentinel_frame_return_pc_return_location)
+unimplementedJSPIFunction(get_sentinel_frame_return_pc_trampoline)
+unimplementedJSPIFunction(enterWebAssemblySuspendingFunction)
+unimplementedJSPIFunction(pinballHandlerFulfillFunction)
+unimplementedJSPIFunction(exit_implanted_slice)
+unimplementedJSPIFunction(pinballHandlerRejectFunction)
+
+# There are no calls out of IPInt either, but the unwinder and the return address checks name them.
+_wasm_trampoline_wasm_ipint_call:
+_wasm_trampoline_wasm_ipint_call_wide16:
+_wasm_trampoline_wasm_ipint_call_wide32:
+_wasm_trampoline_wasm_ipint_tail_call:
+_wasm_trampoline_wasm_ipint_tail_call_wide16:
+_wasm_trampoline_wasm_ipint_tail_call_wide32:
+
+_wasm_ipint_call_return_location:
+_wasm_ipint_call_return_location_wide16:
+_wasm_ipint_call_return_location_wide32:
+    break
+
+else
 
 # void* relocateJITReturnPC(const void* codePtr, const void* oldSignatureSP, const void* newSignatureSP)
 global _relocateJITReturnPC
@@ -2092,6 +2165,36 @@ _pinballHandlerRejectFunction:
 .jspi_unwind_current_slice_stack_overflow:
     restoreSentinelVMEntryRecordAndReturnWithStackOverflow()
 
+end # not ARMv7
+
+
+# Restore frame return stub: only used when JIT cage is disabled.
+# When JIT cage is enabled, the wasmRestoreFrame gate thunk handles this.
+# At entry: return values in wa/wfa registers and at sp (don't change these)
+global _wasm_restore_frame_return
+_wasm_restore_frame_return:
+    loadp CodeBlock[cfr], wasmInstance
+    ipintReloadMemory(ws0)
+
+if ARM64E
+    loadp ReturnPC[cfr], lr
+    addp CallerFrameAndPCSize, cfr, ws0
+    untagReturnAddress ws0
+    loadp [cfr], cfr
+    tagReturnAddress sp
+    ret
+elsif ARM64
+    loadpairq [cfr], cfr, lr
+    ret
+elsif X86_64
+    loadp ReturnPC[cfr], ws1
+    loadp [cfr], cfr
+    jmp ws1
+elsif ARMv7
+    loadp ReturnPC[cfr], lr
+    loadp CallerFrame[cfr], cfr
+    ret
+end
 
 #################################
 # 5. Instruction implementation #
@@ -2099,8 +2202,6 @@ _pinballHandlerRejectFunction:
 
 if JSVALUE64 and (ARM64 or ARM64E or X86_64)
     include InPlaceInterpreter64
-elsif ARMv7
-    include InPlaceInterpreter32_64
 else
 # For unimplemented architectures: make sure that the assertions can still find the labels
 # See https://webassembly.github.io/spec/core/appendix/index-instructions.html for the list of instructions.
