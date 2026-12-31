@@ -1912,13 +1912,22 @@ void BBQJIT::pushArrayNewFromSegment(ArraySegmentOperation operation, TypeSignat
             consume(condition);
             if (type == TypeKind::F32 || type == TypeKind::F64)
                 m_jit.moveDoubleConditionallyTest32(ResultCondition::NonZero, conditionLocation.asGPR(), conditionLocation.asGPR(), lhsLocation.asFPR(), rhsLocation.asFPR(), resultLocation.asFPR());
+#if USE(JSVALUE32_64)
+            else if (resultLocation.isGPR2()) {
+                // The halves of the result can alias any half of the operands, and the condition.
+                m_jit.moveConditionallyTest32(ResultCondition::NonZero, conditionLocation.asGPR(), conditionLocation.asGPR(), lhsLocation.asGPRlo(), rhsLocation.asGPRlo(), wasmScratchGPR);
+                m_jit.moveConditionallyTest32(ResultCondition::NonZero, conditionLocation.asGPR(), conditionLocation.asGPR(), lhsLocation.asGPRhi(), rhsLocation.asGPRhi(), resultLocation.asGPRhi());
+                m_jit.move(wasmScratchGPR, resultLocation.asGPRlo());
+            }
+#endif
             else
                 m_jit.moveConditionallyTest32(ResultCondition::NonZero, conditionLocation.asGPR(), conditionLocation.asGPR(), lhsLocation.asGPR(), rhsLocation.asGPR(), resultLocation.asGPR());
         } else {
             bool inverted = false;
 
             // If the operands or the result alias, we want the matching one to be on top.
-            if (rhsLocation == resultLocation) {
+            // On 32-bit, half of the result can alias half of an operand: a constant can't be on top.
+            if (rhsLocation == resultLocation || (is32Bit() && lhs.isConst())) {
                 std::swap(lhs, rhs);
                 std::swap(lhsLocation, rhsLocation);
                 inverted = true;
