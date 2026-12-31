@@ -4046,6 +4046,10 @@ void SpeculativeJIT::compile(Node* node)
         compileIsEmptyStorage(node);
         break;
 
+    case MapStorage:
+        compileMapStorage(node);
+        break;
+
     case MapStorageOrSentinel:
         compileMapStorageOrSentinel(node);
         break;
@@ -4640,7 +4644,6 @@ void SpeculativeJIT::compile(Node* node)
     case InByValMegamorphic:
     case MultiGetByVal:
     case MultiPutByVal:
-    case MapStorage:
     case ArrayShift:
     case ArrayUnshift:
         DFG_CRASH(m_graph, node, "unexpected node in DFG backend");
@@ -5757,6 +5760,35 @@ void SpeculativeJIT::compileNewResolvedPromise(Node* node)
     GPRReg resultGPR = result.gpr();
     callOperation(operationNewResolvedPromise, resultGPR, LinkableConstant::globalObject(*this, node), argumentRegs);
     cellResult(resultGPR, node);
+}
+
+void SpeculativeJIT::compileMapStorage(Node* node)
+{
+    SpeculateCellOperand map(this, node->child1());
+    GPRTemporary resultTag(this);
+    GPRTemporary resultPayload(this);
+
+    GPRReg mapGPR = map.gpr();
+    GPRReg resultTagGPR = resultTag.gpr();
+    GPRReg resultPayloadGPR = resultPayload.gpr();
+
+    if (node->child1().useKind() == MapObjectUse) {
+        speculateMapObject(node->child1(), mapGPR);
+        loadPtr(Address(mapGPR, JSMap::offsetOfStorage()), resultPayloadGPR);
+    } else if (node->child1().useKind() == SetObjectUse) {
+        speculateSetObject(node->child1(), mapGPR);
+        loadPtr(Address(mapGPR, JSSet::offsetOfStorage()), resultPayloadGPR);
+    } else
+        RELEASE_ASSERT_NOT_REACHED();
+
+    // A map that never held anything has no storage. A null pointer is the empty value on 64-bit
+    // only, so say it here.
+    move(TrustedImm32(JSValue::CellTag), resultTagGPR);
+    Jump hasStorage = branchTestPtr(NonZero, resultPayloadGPR);
+    move(TrustedImm32(JSValue::EmptyValueTag), resultTagGPR);
+    hasStorage.link(this);
+
+    jsValueResult(resultTagGPR, resultPayloadGPR, node);
 }
 
 #endif
