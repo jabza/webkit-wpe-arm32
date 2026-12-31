@@ -835,9 +835,10 @@
 #define ENABLE_B3_JIT 1
 #endif
 
+/* BBQ doesn't need B3 (see Windows), so 32-bit ARM doesn't build it. */
 #if ENABLE(WEBASSEMBLY) && ENABLE(JIT) && CPU(ARM)
 #undef ENABLE_B3_JIT
-#define ENABLE_B3_JIT 1
+#define ENABLE_B3_JIT 0
 #undef ENABLE_WEBASSEMBLY_OMGJIT
 #define ENABLE_WEBASSEMBLY_OMGJIT 0
 #undef ENABLE_WEBASSEMBLY_BBQJIT
