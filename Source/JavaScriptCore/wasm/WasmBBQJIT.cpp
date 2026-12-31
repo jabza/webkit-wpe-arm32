@@ -4269,7 +4269,7 @@ void BBQJIT::loadWebAssemblyGlobalState(GPRReg wasmBaseMemoryPointer, GPRReg was
 void BBQJIT::loadWebAssemblyMemory(uint8_t memoryIndex, GPRReg baseRegister, GPRReg boundsCheckingSizeRegister)
 {
     // Nothing is caged on 32-bit.
-    m_jit.loadPairPtr(GPRInfo::wasmContextInstancePointer, TrustedImm32(JSWebAssemblyInstance::offsetOfCachedMemoryBaseSizePair(memoryIndex)), baseRegister, boundsCheckingSizeRegister);
+    m_jit.loadPair32Aligned(GPRInfo::wasmContextInstancePointer, TrustedImm32(JSWebAssemblyInstance::offsetOfCachedMemoryBaseSizePair(memoryIndex)), baseRegister, boundsCheckingSizeRegister);
 }
 #endif
 

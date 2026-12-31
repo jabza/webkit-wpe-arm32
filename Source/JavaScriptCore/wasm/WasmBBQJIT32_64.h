@@ -85,8 +85,7 @@ auto BBQJIT::emitCheckAndPrepareAndMaterializePointerApply(Value pointer, uint64
     // Regardless of the memory's kind, we must check that no memory access exceeds the current memory size.
     if (boundary) {
         // The sum can pass 4 GiB, which 32 bits don't hold: a carry is out of bounds too.
-        m_jit.add32(TrustedImm32(static_cast<uint32_t>(boundary)), pointerReg, wasmScratchGPR);
-        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branch32(RelationalCondition::Below, wasmScratchGPR, pointerReg));
+        recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchAdd32(ResultCondition::Carry, pointerReg, TrustedImm32(static_cast<uint32_t>(boundary)), wasmScratchGPR));
         recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, wasmScratchGPR, boundsCheckingSizeRegister));
     } else
         recordJumpToThrowException(ExceptionType::OutOfBoundsMemoryAccess, m_jit.branchPtr(RelationalCondition::AboveOrEqual, pointerReg, boundsCheckingSizeRegister));

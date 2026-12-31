@@ -3472,7 +3472,7 @@ void BBQJIT::emitLoad(TypeKind type, Location src, Location dst)
         break;
     case TypeKind::I31ref:
     case TypeKind::I64:
-        m_jit.loadPair32(src.asAddress(), dst.asGPRlo(), dst.asGPRhi());
+        m_jit.loadPair32Aligned(src.asAddress(), dst.asGPRlo(), dst.asGPRhi());
         break;
     case TypeKind::F32:
         m_jit.loadFloat(src.asAddress(), dst.asFPR());
@@ -3493,7 +3493,7 @@ void BBQJIT::emitLoad(TypeKind type, Location src, Location dst)
     case TypeKind::Noneref:
     case TypeKind::Nofuncref:
     case TypeKind::Noexternref:
-        m_jit.loadPair32(src.asAddress(), dst.asGPRlo(), dst.asGPRhi());
+        m_jit.loadPair32Aligned(src.asAddress(), dst.asGPRlo(), dst.asGPRhi());
         break;
     case TypeKind::V128:
         m_jit.loadVector(src.asAddress(), dst.asFPR());
