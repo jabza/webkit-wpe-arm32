@@ -4311,6 +4311,22 @@ void BBQJIT::RegisterBindings::dump(PrintStream& out) const
         out.print("]");
 }
 
+BBQJIT::RegisterBindings BBQJIT::copyBindings()
+{
+    RegisterBindings bindings { m_gprAllocator.copyBindings(), m_fprAllocator.copyBindings() };
+#if USE(JSVALUE32_64)
+    for (unsigned i = 0; i < bindings.m_gprBindings.size(); ++i) {
+        Value value = bindings.m_gprBindings[i].toValue();
+        if (value.isNone())
+            continue;
+        Location location = locationOf(value);
+        if (location.isGPR2() && location.asGPRhi() == static_cast<GPRReg>(i))
+            bindings.m_highHalves.add(location.asGPRhi(), IgnoreVectors);
+    }
+#endif
+    return bindings;
+}
+
 void BBQJIT::slowPathSpillBindings(const RegisterBindings& bindings)
 {
     for (unsigned i = 0; i < bindings.m_fprBindings.size(); ++i) {
@@ -4322,8 +4338,13 @@ void BBQJIT::slowPathSpillBindings(const RegisterBindings& bindings)
     // FIXME: These should be store load pairs.
     for (unsigned i = 0; i < bindings.m_gprBindings.size(); ++i) {
         Value value = bindings.m_gprBindings[i].toValue();
-        if (!value.isNone())
-            emitStore(value.type(), Location::fromGPR(static_cast<GPRReg>(i)), canonicalSlot(value));
+        if (value.isNone())
+            continue;
+#if USE(JSVALUE32_64)
+        m_jit.store32(static_cast<GPRReg>(i), slotOfHalf(bindings, value, static_cast<GPRReg>(i)));
+#else
+        emitStore(value.type(), Location::fromGPR(static_cast<GPRReg>(i)), canonicalSlot(value));
+#endif
     }
 }
 
@@ -4338,10 +4359,22 @@ void BBQJIT::slowPathRestoreBindings(const RegisterBindings& bindings)
     // FIXME: These should be store load pairs.
     for (unsigned i = 0; i < bindings.m_gprBindings.size(); ++i) {
         Value value = bindings.m_gprBindings[i].toValue();
-        if (!value.isNone())
-            emitLoad(value.type(), canonicalSlot(value), Location::fromGPR(static_cast<GPRReg>(i)));
+        if (value.isNone())
+            continue;
+#if USE(JSVALUE32_64)
+        m_jit.load32(slotOfHalf(bindings, value, static_cast<GPRReg>(i)), static_cast<GPRReg>(i));
+#else
+        emitLoad(value.type(), canonicalSlot(value), Location::fromGPR(static_cast<GPRReg>(i)));
+#endif
     }
 }
+
+#if USE(JSVALUE32_64)
+MacroAssembler::Address BBQJIT::slotOfHalf(const RegisterBindings& bindings, Value value, GPRReg gpr)
+{
+    return canonicalSlot(value).asAddress().withOffset(bindings.m_highHalves.contains(gpr, IgnoreVectors) ? 4 : 0);
+}
+#endif
 
 template<typename Args>
 void BBQJIT::saveValuesAcrossCallAndPassArguments(const Args& arguments, const CallInformation& callInfo, const RTT& signature)

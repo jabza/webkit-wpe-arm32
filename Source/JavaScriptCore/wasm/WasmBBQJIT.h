@@ -497,8 +497,11 @@ public:
         // FIXME: We should really compress this since it's copied by slow paths to know how to restore the correct state.
         GPRAllocator::RegisterBindings m_gprBindings { RegisterBinding::none() }; // Tables mapping from each register to the current value bound to it.
         FPRAllocator::RegisterBindings m_fprBindings { RegisterBinding::none() };
+#if USE(JSVALUE32_64)
+        RegisterSet m_highHalves { }; // A 64-bit value is bound to two registers: these hold the high half.
+#endif
     };
-    RegisterBindings copyBindings() { return { m_gprAllocator.copyBindings(), m_fprAllocator.copyBindings() }; }
+    RegisterBindings copyBindings();
 
     template<unsigned GPRs, unsigned FPRs>
     class ScratchScope {
@@ -2109,6 +2112,9 @@ public:
 
     void slowPathSpillBindings(const RegisterBindings&);
     void slowPathRestoreBindings(const RegisterBindings&);
+#if USE(JSVALUE32_64)
+    MacroAssembler::Address slotOfHalf(const RegisterBindings&, Value, GPRReg);
+#endif
     void NODELETE restoreValuesAfterCall(const CallInformation&);
 
     template<size_t N>
