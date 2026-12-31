@@ -45,7 +45,7 @@ set(ENABLE_WEBGPU OFF)
 
 if (WIN32)
     set(ENABLE_API_TESTS OFF)
-else ()
+elseif (NOT DEFINED CACHE{ENABLE_API_TESTS})
     set(ENABLE_API_TESTS ON)
 endif ()
 
