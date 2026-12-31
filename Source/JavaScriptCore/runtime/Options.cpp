@@ -841,6 +841,10 @@ void Options::notifyOptionsChanged()
     Options::forceUnlinkedDFG() = false;
     Options::useWasmSIMD() = false;
     Options::useWasmIPInt() = false;
+    Options::useWasmRelaxedSIMD() = false;
+    Options::useWasmMemory64() = false;
+    Options::useWasmWideArithmetic() = false;
+    Options::useJSPI() = false;
 #if !CPU(ARM_THUMB2)
     Options::useBBQJIT() = false;
 #endif
