@@ -2035,7 +2035,6 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
     }
 
     case AccessCase::ArrayLengthStore: {
-#if USE(JSVALUE64)
         ASSERT(!accessCase.viaGlobalProxy());
 
         jit.load8(CCallHelpers::Address(baseGPR, JSCell::indexingTypeAndMiscOffset()), scratchGPR);
@@ -2043,18 +2042,31 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
         auto isInt32 = jit.branch32(CCallHelpers::Equal, scratchGPR, CCallHelpers::TrustedImm32(IsArray | Int32Shape));
         auto isContiguous = jit.branch32(CCallHelpers::Equal, scratchGPR, CCallHelpers::TrustedImm32(IsArray | ContiguousShape));
         fallThrough.append(jit.branch32(CCallHelpers::NotEqual, scratchGPR, CCallHelpers::TrustedImm32(IsArray | DoubleShape)));
+#if USE(JSVALUE64)
         jit.move(CCallHelpers::TrustedImm64(std::bit_cast<int64_t>(PNaN)), scratchGPR);
         auto holeReady = jit.jump();
         isInt32.link(&jit);
         isContiguous.link(&jit);
         jit.move(CCallHelpers::TrustedImm64(JSValue::encode(JSValue())), scratchGPR);
         holeReady.link(&jit);
+#else
+        // The low word of either hole is 0: only the high words differ, the empty value's tag and PNaN's.
+        jit.move(CCallHelpers::TrustedImm32(static_cast<int32_t>(std::bit_cast<uint64_t>(PNaN) >> 32)), scratchGPR);
+        auto holeReady = jit.jump();
+        isInt32.link(&jit);
+        isContiguous.link(&jit);
+        jit.move(CCallHelpers::TrustedImm32(JSValue::EmptyValueTag), scratchGPR);
+        holeReady.link(&jit);
+#endif
 
         m_failAndIgnore.append(jit.branchIfNotInt32(valueRegs));
 
         auto allocator = makeDefaultScratchAllocator(scratchGPR);
         GPRReg scratch2GPR = allocator.allocateScratchGPR();
         GPRReg scratch3GPR = allocator.allocateScratchGPR();
+#if USE(JSVALUE32_64)
+        GPRReg scratch4GPR = allocator.allocateScratchGPR();
+#endif
         ScratchRegisterAllocator::PreservedState preservedState = allocator.preserveReusedRegistersByPushing(jit, ScratchRegisterAllocator::ExtraStackSpace::NoExtraSpace);
 
         CCallHelpers::JumpList failAndIgnore;
@@ -2063,10 +2075,17 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
         jit.load32(CCallHelpers::Address(scratch2GPR, Butterfly::offsetOfPublicLength()), scratch3GPR);
         failAndIgnore.append(jit.branch32(CCallHelpers::Above, valueRegs.payloadGPR(), scratch3GPR));
 
+#if USE(JSVALUE32_64)
+        jit.move(CCallHelpers::TrustedImm32(0), scratch4GPR);
+#endif
         auto loopStart = jit.label();
         auto loopDone = jit.branch32(CCallHelpers::BelowOrEqual, scratch3GPR, valueRegs.payloadGPR());
         jit.sub32(CCallHelpers::TrustedImm32(1), scratch3GPR);
+#if USE(JSVALUE64)
         jit.store64(scratchGPR, CCallHelpers::BaseIndex(scratch2GPR, scratch3GPR, CCallHelpers::TimesEight));
+#else
+        jit.storeAndFence32(scratchGPR, scratch4GPR, CCallHelpers::BaseIndex(scratch2GPR, scratch3GPR, CCallHelpers::TimesEight));
+#endif
         jit.jump().linkTo(loopStart, &jit);
         loopDone.link(&jit);
 
@@ -2081,9 +2100,6 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
             m_failAndIgnore.append(jit.jump());
         } else
             m_failAndIgnore.append(failAndIgnore);
-#else
-        RELEASE_ASSERT_NOT_REACHED(); // tryCachePutBy() doesn't make one.
-#endif
         return;
     }
 
