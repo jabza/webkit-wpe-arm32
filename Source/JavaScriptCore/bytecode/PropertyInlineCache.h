@@ -195,7 +195,16 @@ public:
 
     bool thisValueIsInExtraGPR() const { return accessType == AccessType::GetByIdWithThis || accessType == AccessType::GetByValWithThis; }
 
+    // The call site is never patched: it dispatches through m_handler.
     bool isHandlerIC() const { return m_icType == PropertyInlineCacheType::Handler; }
+    // m_handler is a chain of InlineCacheHandlers. 32-bit has no handler thunks: there a handler IC has exactly one stub,
+    // which InlineCacheCompiler::compile() builds from a PolymorphicAccess and which jumps back to the call site.
+    bool usesHandlerChain() const { return canUseHandlerChain && isHandlerIC(); }
+#if USE(JSVALUE64)
+    static constexpr bool canUseHandlerChain = true;
+#else
+    static constexpr bool canUseHandlerChain = false;
+#endif
 
 #if ASSERT_ENABLED
     void checkConsistency();
@@ -242,6 +251,10 @@ public:
     Vector<AccessCase*, 16> listedAccessCases(const AbstractLocker&) const;
 
 private:
+    // The PolymorphicAccess of the ICs which do not use a handler chain, nullptr for the others.
+    inline std::unique_ptr<PolymorphicAccess>* polymorphicAccess();
+    const std::unique_ptr<PolymorphicAccess>* polymorphicAccess() const { return const_cast<PropertyInlineCache*>(this)->polymorphicAccess(); }
+
     AccessGenerationResult upgradeForPolyProtoIfNecessary(const GCSafeConcurrentJSLocker&, VM&, CodeBlock*, const Vector<AccessCase*, 16>&, AccessCase&);
 
     ALWAYS_INLINE bool considerRepatchingCacheImpl(VM& vm, CodeBlock* codeBlock, Structure* structure, CacheableIdentifier impl)
@@ -581,6 +594,20 @@ public:
 //      any call stack. So the code being executed remains valid even if m_handler is
 //      cleared under us.
 //
+// 32-bit:
+//
+// There are no handler thunks for JSVALUE32_64 (see usesHandlerChain()). The call site is
+// the same data-only code, but it jumps instead of calling:
+//
+//     load  scratch, [PropertyInlineCache + offsetOfHandler]
+//     jump  [scratch + InlineCacheHandler::offsetOfCallTarget]
+//
+// m_handler is a single node. Its code is either the slow path of the call site
+// (slowPathStartLocation) or one stub with all AccessCases, generated from a
+// PolymorphicAccess by InlineCacheCompiler::compile() as it is for repatching ICs. The stub
+// ends with a jump to [PropertyInlineCache + offsetOfDoneLocation] on success and to
+// [PropertyInlineCache + offsetOfSlowPathStartLocation] on failure.
+//
 // Shared handler thunks:
 //
 // Many common handler shapes (e.g. getByIdLoadOwnPropertyHandler, putByIdReplaceHandler)
@@ -602,6 +629,7 @@ public:
     void initializeFromUnlinkedPropertyInlineCache(VM&, CodeBlock*, const BaselineUnlinkedPropertyInlineCache&);
     void initializeFromDFGUnlinkedPropertyInlineCache(CodeBlock*, const DFG::UnlinkedPropertyInlineCache&);
 
+    void initializeWithSlowPath(VM&, CodeBlock*, CodeLocationLabel<JITStubRoutinePtrTag>);
     void setInlinedHandler(CodeBlock*, Ref<InlineCacheHandler>&&);
     void clearInlinedHandler(CodeBlock*);
 
@@ -609,11 +637,14 @@ public:
 
     CodePtr<OperationPtrTag> m_slowOperation;
     RefPtr<InlineCacheHandler> m_inlinedHandler;
+#if USE(JSVALUE32_64)
+    std::unique_ptr<PolymorphicAccess> m_stub;
+#endif
 };
 
 // RepatchingPropertyInlineCache
 // =============================
-// Implements slab-patching dispatch (used by FTL only). The call site owns a
+// Implements slab-patching dispatch (used by FTL, and by DFG on 32-bit). The call site owns a
 // fixed-size region of inline machine code embedded in the compiled function body.
 // When new cases are learned, we rewrite either that slab in place, or a
 // separately-allocated stub it jumps to.
@@ -707,6 +738,17 @@ public:
         return inlineSize;
     }
 };
+
+inline std::unique_ptr<PolymorphicAccess>* PropertyInlineCache::polymorphicAccess()
+{
+    if (auto* repatching = dynamicDowncast<RepatchingPropertyInlineCache>(*this))
+        return &repatching->m_stub;
+#if USE(JSVALUE32_64)
+    return &downcast<HandlerPropertyInlineCache>(*this).m_stub;
+#else
+    return nullptr;
+#endif
+}
 
 inline ScalarRegisterSet PropertyInlineCache::usedRegisters() const
 {

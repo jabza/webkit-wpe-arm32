@@ -58,8 +58,13 @@ static void emitICStatsChainFlushProbe(CCallHelpers& jit, GPRReg propertyCacheGP
 static void emitDataICHandlerDispatch(CCallHelpers& jit, GPRReg propertyCacheGPR)
 {
     emitICStatsChainFlushProbe(jit, propertyCacheGPR);
-    jit.loadPtr(CCallHelpers::Address(propertyCacheGPR, PropertyInlineCache::offsetOfHandler()), GPRInfo::handlerGPR);
-    jit.call(CCallHelpers::Address(GPRInfo::handlerGPR, InlineCacheHandler::offsetOfCallTarget()), JITStubRoutinePtrTag);
+    if constexpr (PropertyInlineCache::canUseHandlerChain) {
+        jit.loadPtr(CCallHelpers::Address(propertyCacheGPR, PropertyInlineCache::offsetOfHandler()), GPRInfo::handlerGPR);
+        jit.call(CCallHelpers::Address(GPRInfo::handlerGPR, InlineCacheHandler::offsetOfCallTarget()), JITStubRoutinePtrTag);
+    } else {
+        jit.loadPtr(CCallHelpers::Address(propertyCacheGPR, PropertyInlineCache::offsetOfHandler()), jit.scratchRegister());
+        jit.farJump(CCallHelpers::Address(jit.scratchRegister(), InlineCacheHandler::offsetOfCallTarget()), JITStubRoutinePtrTag);
+    }
 }
 
 JITInlineCacheGenerator::JITInlineCacheGenerator(CodeBlock*, CompileTimePropertyInlineCache propertyCache, JITType, CodeOrigin, AccessType accessType)
@@ -134,7 +139,8 @@ void JITByIdGenerator::emitDataICSlowPath(CCallHelpers& jit, GPRReg propertyCach
     ASSERT(!m_dataICHandlerCases.empty());
     m_dataICHandlerCases.link(&jit);
     emitDataICHandlerDispatch(jit, propertyCacheGPR);
-    jit.jump(m_done);
+    if constexpr (PropertyInlineCache::canUseHandlerChain)
+        jit.jump(m_done);
 }
 
 JITGetByIdGenerator::JITGetByIdGenerator(

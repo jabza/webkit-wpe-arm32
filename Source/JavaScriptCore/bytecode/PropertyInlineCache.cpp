@@ -83,8 +83,8 @@ void PropertyInlineCache::initInByIdSelf(const ConcurrentJSLockerBase& locker, C
 
 void PropertyInlineCache::deref()
 {
-    if (auto* repatchingIC = dynamicDowncast<RepatchingPropertyInlineCache>(*this))
-        repatchingIC->m_stub.reset();
+    if (auto* stub = polymorphicAccess())
+        stub->reset();
 }
 
 void PropertyInlineCache::aboutToDie()
@@ -157,7 +157,7 @@ AccessGenerationResult PropertyInlineCache::addAccessCase(const GCSafeConcurrent
     AccessGenerationResult result = ([&](Ref<AccessCase>&& accessCase) -> AccessGenerationResult {
         dataLogLnIf(PropertyInlineCacheInternal::verbose, "Adding access case: ", accessCase);
 
-        if (is<HandlerPropertyInlineCache>(*this)) {
+        if (usesHandlerChain()) {
             auto list = listedAccessCases(locker);
             auto result = upgradeForPolyProtoIfNecessary(locker, vm, codeBlock, list, accessCase.get());
             dataLogLnIf(PropertyInlineCacheInternal::verbose, "Had stub, result: ", result);
@@ -185,10 +185,10 @@ AccessGenerationResult PropertyInlineCache::addAccessCase(const GCSafeConcurrent
             return compiler.compileHandler(locker, WTF::move(list), codeBlock, accessCase.get());
         }
 
-        auto& repatchingIC = downcast<RepatchingPropertyInlineCache>(*this);
+        auto& stub = *polymorphicAccess();
         AccessGenerationResult result;
-        if (repatchingIC.m_stub) {
-            result = repatchingIC.m_stub->addCases(locker, vm, codeBlock, *this, nullptr, accessCase);
+        if (stub) {
+            result = stub->addCases(locker, vm, codeBlock, *this, nullptr, accessCase);
             dataLogLnIf(PropertyInlineCacheInternal::verbose, "Had stub, result: ", result);
 
             if (result.shouldResetStubAndFireWatchpoints())
@@ -213,7 +213,7 @@ AccessGenerationResult PropertyInlineCache::addAccessCase(const GCSafeConcurrent
             }
 
             setCacheType(locker, CacheType::Stub);
-            repatchingIC.m_stub = WTF::move(access);
+            stub = WTF::move(access);
         }
 
         ASSERT(m_cacheType == CacheType::Stub);
@@ -238,7 +238,7 @@ AccessGenerationResult PropertyInlineCache::addAccessCase(const GCSafeConcurrent
         clearBufferedStructures();
 
         InlineCacheCompiler compiler(codeBlock->jitType(), vm, globalObject, ecmaMode, *this);
-        result = compiler.compile(locker, *repatchingIC.m_stub, codeBlock);
+        result = compiler.compile(locker, *stub, codeBlock);
 
         dataLogLnIf(PropertyInlineCacheInternal::verbose, "Regeneration result: ", result);
 
@@ -254,7 +254,8 @@ AccessGenerationResult PropertyInlineCache::addAccessCase(const GCSafeConcurrent
         // m_inlineAccessBaseStructureID. The reason we don't clear m_inlineAccessBaseStructureID while
         // we're buffered is because we rely on it to reset during GC if m_inlineAccessBaseStructureID
         // is collected.
-        m_inlineAccessBaseStructureID.clear();
+        if (!isHandlerIC())
+            m_inlineAccessBaseStructureID.clear();
 
         // If we generated some code then we don't want to attempt to repatch in the future until we
         // gather enough cases.
@@ -262,7 +263,7 @@ AccessGenerationResult PropertyInlineCache::addAccessCase(const GCSafeConcurrent
         return result;
     })(accessCase.releaseNonNull());
     if (result.generatedSomeCode()) {
-        if (is<HandlerPropertyInlineCache>(*this))
+        if (usesHandlerChain())
             prependHandler(codeBlock, Ref { *result.handler() }, result.generatedMegamorphicCode());
         else
             rewireStubAsJumpInAccess(codeBlock, Ref { *result.handler() });
@@ -411,9 +412,9 @@ void PropertyInlineCache::visitAggregateImpl(Visitor& visitor)
         }
     }
 
-    if (auto* repatchingIC = dynamicDowncast<RepatchingPropertyInlineCache>(*this)) {
-        if (repatchingIC->m_stub)
-            repatchingIC->m_stub->visitAggregate(visitor);
+    if (auto* stub = polymorphicAccess()) {
+        if (*stub)
+            (*stub)->visitAggregate(visitor);
     }
 }
 
@@ -453,9 +454,9 @@ void PropertyInlineCache::visitWeak(const ConcurrentJSLockerBase& locker, CodeBl
         }
     }
 
-    if (auto* repatchingIC = dynamicDowncast<RepatchingPropertyInlineCache>(*this)) {
-        if (repatchingIC->m_stub)
-            isValid &= repatchingIC->m_stub->visitWeak(vm);
+    if (auto* stub = polymorphicAccess()) {
+        if (*stub)
+            isValid &= (*stub)->visitWeak(vm);
     }
 
     if (isValid)
@@ -480,9 +481,11 @@ void PropertyInlineCache::propagateTransitions(Visitor& visitor)
                 cursor = cursor->next();
             }
         }
-    } else if (auto* repatchingIC = dynamicDowncast<RepatchingPropertyInlineCache>(*this)) {
-        if (repatchingIC->m_stub)
-            repatchingIC->m_stub->propagateTransitions(visitor);
+    }
+
+    if (auto* stub = polymorphicAccess()) {
+        if (*stub)
+            (*stub)->propagateTransitions(visitor);
     }
 }
 
@@ -491,7 +494,8 @@ template void PropertyInlineCache::propagateTransitions(SlotVisitor&);
 
 CallLinkInfo* PropertyInlineCache::callLinkInfoAt(const ConcurrentJSLocker& locker, unsigned index, const AccessCase& accessCase)
 {
-    if (auto* handlerIC = dynamicDowncast<HandlerPropertyInlineCache>(*this)) {
+    if (usesHandlerChain()) {
+        auto* handlerIC = downcast<HandlerPropertyInlineCache>(this);
         if (handlerIC->m_inlinedHandler) {
             if (handlerIC->m_inlinedHandler->accessCase() == &accessCase)
                 return downcast<InlineCacheHandlerWithJSCall>(*handlerIC->m_inlinedHandler).callLinkInfo(locker);
@@ -808,6 +812,16 @@ void PropertyInlineCache::initializePredefinedRegisters()
     }
 }
 
+void HandlerPropertyInlineCache::initializeWithSlowPath(VM& vm, CodeBlock* codeBlock, CodeLocationLabel<JITStubRoutinePtrTag> slowPath)
+{
+    if (usesHandlerChain()) {
+        initializeWithUnitHandler(codeBlock, InlineCacheCompiler::generateSlowPathHandler(vm, accessType));
+        return;
+    }
+    slowPathStartLocation = slowPath;
+    initializeWithUnitHandler(codeBlock, InlineCacheHandler::createNonHandlerSlowPath(slowPath));
+}
+
 void HandlerPropertyInlineCache::initializeFromUnlinkedPropertyInlineCache(VM& vm, CodeBlock* codeBlock, const BaselineUnlinkedPropertyInlineCache& unlinkedPropertyCache)
 {
     ASSERT(!isCompilationThread());
@@ -825,7 +839,7 @@ void HandlerPropertyInlineCache::initializeFromUnlinkedPropertyInlineCache(VM& v
     m_globalObject = codeBlock->globalObject();
     callSiteIndex = CallSiteIndex(BytecodeIndex(unlinkedPropertyCache.bytecodeIndex.offset()));
     codeOrigin = CodeOrigin(unlinkedPropertyCache.bytecodeIndex);
-    initializeWithUnitHandler(codeBlock, InlineCacheCompiler::generateSlowPathHandler(vm, accessType));
+    initializeWithSlowPath(vm, codeBlock, unlinkedPropertyCache.slowPathStartLocation);
     propertyIsInt32 = unlinkedPropertyCache.propertyIsInt32;
     canBeMegamorphic = unlinkedPropertyCache.canBeMegamorphic;
 
@@ -857,7 +871,7 @@ void HandlerPropertyInlineCache::initializeFromDFGUnlinkedPropertyInlineCache(Co
         m_globalObject = baselineCodeBlockForInlineCallFrame(codeOrigin.inlineCallFrame())->globalObject();
     else
         m_globalObject = codeBlock->globalObject();
-    initializeWithUnitHandler(codeBlock, InlineCacheCompiler::generateSlowPathHandler(codeBlock->vm(), accessType));
+    initializeWithSlowPath(codeBlock->vm(), codeBlock, unlinkedPropertyCache.slowPathStartLocation);
 
     propertyIsInt32 = unlinkedPropertyCache.propertyIsInt32;
     propertyIsSymbol = unlinkedPropertyCache.propertyIsSymbol;
@@ -919,7 +933,8 @@ void HandlerPropertyInlineCache::clearInlinedHandler(CodeBlock* codeBlock)
 
 void PropertyInlineCache::initializeWithUnitHandler(CodeBlock* codeBlock, Ref<InlineCacheHandler>&& handler)
 {
-    if (auto* handlerIC = dynamicDowncast<HandlerPropertyInlineCache>(*this)) {
+    if (usesHandlerChain()) {
+        auto* handlerIC = downcast<HandlerPropertyInlineCache>(this);
         if (handlerIC->m_inlinedHandler)
             handlerIC->clearInlinedHandler(codeBlock);
         ASSERT(!handlerIC->m_inlinedHandler);
@@ -934,6 +949,7 @@ void PropertyInlineCache::initializeWithUnitHandler(CodeBlock* codeBlock, Ref<In
 
 void PropertyInlineCache::prependHandler(CodeBlock* codeBlock, Ref<InlineCacheHandler>&& handler, bool isMegamorphic)
 {
+    ASSERT(usesHandlerChain());
     auto& handlerIC = downcast<HandlerPropertyInlineCache>(*this);
     if (isMegamorphic) {
         initializeWithUnitHandler(codeBlock, WTF::move(handler));
@@ -954,15 +970,17 @@ void PropertyInlineCache::prependHandler(CodeBlock* codeBlock, Ref<InlineCacheHa
 
 void PropertyInlineCache::rewireStubAsJumpInAccess(CodeBlock* codeBlock, Ref<InlineCacheHandler>&& handler)
 {
-    ASSERT(!isHandlerIC());
+    ASSERT(!usesHandlerChain());
     CodeLocationLabel label { handler->callTarget() };
     initializeWithUnitHandler(codeBlock, WTF::move(handler));
-    CCallHelpers::replaceWithJump(downcast<RepatchingPropertyInlineCache>(*this).startLocation.retagged<JSInternalPtrTag>(), label);
+    if (auto* repatchingIC = dynamicDowncast<RepatchingPropertyInlineCache>(*this))
+        CCallHelpers::replaceWithJump(repatchingIC->startLocation.retagged<JSInternalPtrTag>(), label);
 }
 
 void PropertyInlineCache::resetStubAsJumpInAccess(CodeBlock* codeBlock)
 {
-    if (auto* handlerIC = dynamicDowncast<HandlerPropertyInlineCache>(*this)) {
+    if (usesHandlerChain()) {
+        auto* handlerIC = downcast<HandlerPropertyInlineCache>(this);
         if (handlerIC->m_inlinedHandler)
             handlerIC->clearInlinedHandler(codeBlock);
         auto* cursor = m_handler.get();
@@ -974,16 +992,18 @@ void PropertyInlineCache::resetStubAsJumpInAccess(CodeBlock* codeBlock)
         return;
     }
 
+    if (isHandlerIC())
+        m_inlineAccessBaseStructureID.clear(); // Clear out the inline access code.
     rewireStubAsJumpInAccess(codeBlock, InlineCacheHandler::createNonHandlerSlowPath(slowPathStartLocation));
 }
 
 Vector<AccessCase*, 16> PropertyInlineCache::listedAccessCases(const AbstractLocker&) const
 {
     Vector<AccessCase*, 16> cases;
-    if (auto* repatchingIC = dynamicDowncast<RepatchingPropertyInlineCache>(*this)) {
-        if (repatchingIC->m_stub) {
-            for (unsigned i = 0; i < repatchingIC->m_stub->size(); ++i)
-                cases.append(&repatchingIC->m_stub->at(i));
+    if (auto* stub = polymorphicAccess()) {
+        if (*stub) {
+            for (unsigned i = 0; i < (*stub)->size(); ++i)
+                cases.append(&(*stub)->at(i));
             return cases;
         }
     }
