@@ -29,6 +29,20 @@
 #include "LLIntOfflineAsmConfig.h"
 #include <wtf/InlineASM.h>
 
+#if defined(NEVER_C_LOOP) && NEVER_C_LOOP
+// Set with -DNEVER_C_LOOP=ON: this build must run JavaScript and WebAssembly as compiled code. Without this, a
+// release that switches the compilers off for a processor still builds, and is only found out by being slow.
+#if ENABLE(C_LOOP)
+#error "The C loop is on: JavaScript would run in the slowest interpreter"
+#endif
+#if !ENABLE(JIT) || !ENABLE(DFG_JIT)
+#error "The JavaScript compilers are off (ENABLE_JIT, ENABLE_DFG_JIT)"
+#endif
+#if !ENABLE(WEBASSEMBLY) || !ENABLE(WEBASSEMBLY_BBQJIT)
+#error "WebAssembly or its compiler is off (ENABLE_WEBASSEMBLY, ENABLE_WEBASSEMBLY_BBQJIT)"
+#endif
+#endif
+
 #if ENABLE(C_LOOP)
 #include "Bytecodes.h"
 #include "CLoopStackInlines.h"
