@@ -1,5 +1,5 @@
 # What `upstream` has besides the files of an official WPE release (Tools/wpe/manifest.txt.in), one regular expression a line,
-# matched from the start of a path. So nothing of GTK, Apple's systems, Windows or PlayStation comes along.
+# matched from the start of a path. Of GTK, Apple's systems, Windows and PlayStation only what such a release carries comes along.
 # arm32/fetch.sh PATH brings anything else out of WebKit's own tree.
 
 # JavaScript's and WebAssembly's tests, without benchmarks and the largest folders

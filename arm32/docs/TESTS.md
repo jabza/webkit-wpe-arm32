@@ -23,6 +23,16 @@ Counting instructions needs a small plugin, and a QEMU 9 or later that takes plu
     arm32/fetch.sh PerformanceTests/JetStream2 PerformanceTests/SunSpider
     arm32/test/speed.py ours arm32/test/jsc.sh
 
+## On a real chip
+
+Build for it as above, or take the `jsc` of your own build. Copy `jsc` with its libraries, `arm32/test` and `JSTests` (160 MB) to the device, the last two side by side as here. It needs bash, awk and Python 3.
+
+    arm32/test/no-c-loop.sh jsc /path/to/jsc                                # times the loops, as there is no QEMU to count
+    /path/to/jsc arm32/test/wasmops.js                                      # says "0 wrong" at its end
+    arm32/test/tests.py --jsc /path/to/jsc -j 1 --every 50 stress wasm      # a sample: 262 runs
+
+If these three pass, write the chip into the [profiles](../profiles/README.md) as tested, with the commit id, the date and the last line of each.
+
 ## OpenFlip, MSM8905 profile
 
 OpenFlip tested `44d8f92d` using Buildroot GCC 16.2.0, Thumb-2 hard float,
@@ -76,7 +86,7 @@ What fails, and why, stands test by test in [known-failures.txt](../test/known-f
 
 Counted ARM instructions, less those of an empty program, so they don't depend on the computer. They aren't milliseconds on a real chip.
 
-Three engines, 82 programs: `bench.js`, SunSpider, V8's suite, JetStream 2 and five WebAssembly programs out of it. "2.52" is Debian's ready-made 2.52.6 for armhf, built with GCC. "2.52, same compiler" is our own build of it, with the same clang and options as this one. The figure is the geometric mean of each program's instructions divided by 2.52's, over all threads, so 0.60 means 40 % fewer.
+Three engines, 82 programs (81 against Debian's build, where `offline-assembler` fails): `bench.js`, SunSpider, V8's suite, JetStream 2 and five WebAssembly programs out of it. "2.52" is Debian's ready-made 2.52.6 for armhf, built with GCC. "2.52, same compiler" is our own build of the 2.52 branch, 2.52.6 and what came after it, with the same clang and options as this one. The figure is the geometric mean of each program's instructions divided by 2.52's, over all threads, so 0.60 means 40 % fewer.
 
 | | against 2.52 | against 2.52, same compiler |
 |---|---|---|
@@ -88,7 +98,7 @@ Three engines, 82 programs: `bench.js`, SunSpider, V8's suite, JetStream 2 and f
 | WebAssembly | 0.90 | 0.88 |
 | Starting `jsc` with an empty program | 0.57 | 1.01 |
 
-Most is won where regular expressions are used: `regexp-dna` needs 0.07 of what it did. Only one program needs over 5 % more: `splay`, 1.06 against Debian's build and 1.00 with the same compiler. It makes a lot of garbage, and clang needs more instructions for the collector than GCC. On the main thread alone it's 0.79.
+Most is won where regular expressions are used: `regexp-dna` needs 0.07 of what it did. Only one program needs over 5 % more: `splay`, 1.06 against Debian's build and 0.99 with the same compiler. It makes a lot of garbage, and clang needs more instructions for the collector than GCC. On the main thread alone it's 0.79.
 
 ### Regular expressions
 
@@ -100,10 +110,10 @@ WebKit leaves their compiler off on 32-bit (`useRegExpJIT`). Here it's on. Milli
 | Dates with groups | 5.42 | 0.16 |
 | E-mail addresses | 10.3 | 0.96 |
 | Words | 4.27 | 1.47 |
-| Trimming | 11.5 | 3.0 |
+| Trimming, with the DFG off, which would work it out beforehand | 11.7 | 3.0 |
 | No upper or lower case | 4.70 | 0.17 |
 | Groups that repeat | 20.5 | 20.5 |
 | Back references | 5.40 | 5.41 |
 | A pattern that's used once | 1.50 | 2.12 |
 
-Over the 17 programs of the speed table that use them, it needs 0.56 times the instructions. `arm32/test/regexp-random.js` found no fault: 100 seeds with 1500 cases each, compared with the interpreter and with V8, and seeds on a 64-bit WebKit too.
+Over the 17 programs of the speed table that use them, it needs 0.57 times the instructions. `arm32/test/regexp-random.js` found no fault: 100 seeds with 1500 cases each, compared with the interpreter and with V8, and seeds on a 64-bit WebKit too.
