@@ -28,17 +28,26 @@
 import { instantiate } from "../wabt-wrapper.js"
 import * as assert from "../assert.js"
 
-// A call is suspended deep in the stack, and goes on where less of it is left. That gives the right result or a RangeError.
-
+// Use the same Wasm function both to suspend and to run microtasks with part of the stack in use.
 const wat = `
 (module
-  (import "env" "wait" (func $wait (param i32) (result i32)))
-  (func $f (export "f") (param $depth i32) (param $value i32) (result i32)
+  (import "env" "wait" (func $wait (result i32)))
+  (import "env" "drain" (func $drain))
+  (global $level (export "level") (mut i32) (i32.const 0))
+  (func $f (export "f") (param $depth i32) (param $value i32) (param $draining i32) (result i32)
     (local $seven i32)
+    (global.set $level (local.get $value))
     (local.set $seven (i32.mul (local.get $value) (i32.const 7)))
     (if (result i32) (local.get $depth)
-      (then (i32.add (call $f (i32.sub (local.get $depth) (i32.const 1)) (i32.add (local.get $value) (i32.const 1))) (local.get $seven)))
-      (else (i32.add (call $wait (local.get $value)) (local.get $seven))))
+      (then
+        (i32.add
+          (call $f (i32.sub (local.get $depth) (i32.const 1)) (i32.add (local.get $value) (i32.const 1)) (local.get $draining))
+          (local.get $seven)))
+      (else
+        (if (result i32) (local.get $draining)
+          (then (call $drain) (i32.const 1))
+          (else (call $wait)))
+        (i32.add (local.get $seven))))
   )
 )`;
 
@@ -46,69 +55,51 @@ function expected(depth, value) {
     let sum = 1;
     for (let i = 0; i <= depth; ++i)
         sum += 7 * (value + i);
-    return sum;
+    return sum | 0; // Wasm adds in i32 even with a large stack.
 }
 
 async function test() {
-    let suspended = [];
+    const suspended = [];
     const instance = await instantiate(wat, {
         env: {
-            wait: new WebAssembly.Suspending(() => new Promise((resolve) => suspended.push(resolve)))
+            wait: new WebAssembly.Suspending(() => new Promise((resolve, reject) => suspended.push({ resolve, reject }))),
+            drain: drainMicrotasks
         }
     });
     const f = WebAssembly.promising(instance.exports.f);
-    const resolveAll = () => {
-        suspended.forEach((resolve) => resolve(1));
-        suspended = [];
-    };
+    const overflow = "Maximum call stack size exceeded.";
+    const reason = new Error("rejected");
 
-    for (const depth of [500, 1000, 2000]) {
-        const result = f(depth, 3);
-        resolveAll();
-        assert.eq(await result, expected(depth, 3));
-    }
+    // Measure the available stack in frames. A call two thirds that deep fits by itself but two together cannot.
+    await assert.throwsAsync(f(100000000, 0, 0), RangeError, overflow);
+    assert.eq(suspended.length, 0);
+    const depth = Math.floor(instance.exports.level.value * 2 / 3);
+    assert.truthy(depth > 0);
 
-    await assert.throwsAsync(f(100000000, 1), RangeError, "Maximum call stack size exceeded.");
-    suspended = [];
+    // Run both handlers with room to resume, without it, and with room again after the overflow.
+    const shallow = Math.floor(depth / 4);
+    for (const drainDepth of [shallow, depth, shallow]) {
+        const results = Promise.allSettled([f(depth, 3, 0), f(depth, 4, 0)]);
+        assert.eq(suspended.length, 2);
+        suspended[0].resolve(1);
+        suspended[1].reject(reason);
+        suspended.length = 0;
+        assert.eq(instance.exports.f(drainDepth, 0, 1), expected(drainDepth, 0));
 
-    // Fills the stack, and lets the suspended calls go on the given number of frames above its end. With fewer than 50 the
-    // microtask itself couldn't start. Nobody can catch that error, so the shell would end.
-    const recurse = (framesAboveEnd) => {
-        let height = 0;
-        try {
-            height = recurse(framesAboveEnd) + 1;
-        } catch { }
-        if (height === framesAboveEnd)
-            drainMicrotasks();
-        return height;
-    };
-    let right = 0, refused = 0;
-    for (let round = 0; round < 40; ++round) {
-        for (let i = 0; i < 10; ++i) {
-            f(150 * (i + 1), i).then((result) => {
-                assert.eq(result, expected(150 * (i + 1), i));
-                ++right;
-            }, (error) => {
-                assert.truthy(error instanceof RangeError, String(error));
-                ++refused;
-            }).catch((error) => {
-                if (error instanceof RangeError)
-                    return; // There was no room for the functions above either.
-                print(error, error.stack);
-                $vm.abort();
-            });
+        const [first, second] = await results;
+        if (drainDepth === depth) {
+            for (const result of [first, second]) {
+                assert.eq(result.status, "rejected");
+                assert.truthy(result.reason instanceof RangeError);
+                assert.eq(result.reason.message, overflow);
+            }
+        } else {
+            assert.eq(first.status, "fulfilled");
+            assert.eq(first.value, expected(depth, 3));
+            assert.eq(second.status, "rejected");
+            assert.eq(second.reason, reason);
         }
-        resolveAll();
-        recurse(50 + round * round);
-        await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    assert.truthy(right, "some should go on");
-    assert.truthy(refused, "some should find too little stack");
-
-    // The VM is as good as new.
-    const result = f(1000, 3);
-    resolveAll();
-    assert.eq(await result, expected(1000, 3));
 }
 
 asyncTestStart(1);
