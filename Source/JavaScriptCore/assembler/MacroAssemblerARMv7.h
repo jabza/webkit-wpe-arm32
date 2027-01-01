@@ -2717,6 +2717,22 @@ private:
     }
     enum class RoundingMode : uint8_t { Ceil, Floor, Trunc, Nearest };
     void vectorRound(RoundingMode, SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2);
+    // ARMv7 NEON flushes subnormals. VFP uses the normal scalar floating-point mode.
+    // Only d0-d15 can be addressed as singles. First copy both inputs so the result can alias either.
+    template<typename Operation> void forEachFloat32Lane(FPRegisterID left, FPRegisterID right, FPRegisterID dest, Operation operation)
+    {
+        FPRegisterID l = vectorLowHalf(vectorScratchRegister);
+        FPRegisterID r = vectorHighHalf(vectorScratchRegister);
+        forEachVectorHalf([&](auto half) {
+            m_assembler.vmov(l, half(left));
+            m_assembler.vmov(r, half(right));
+            operation(asSingle(l), asSingle(r));
+            operation(asSingleUpper(l), asSingleUpper(r));
+            m_assembler.vmov(half(dest), l);
+        });
+    }
+
+    void vectorMinMaxFloat32(bool isMin, bool isPseudo, FPRegisterID left, FPRegisterID right, FPRegisterID dest);
     void vectorMinMaxFloat64(bool isMin, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
     void reduceVectorAnyTrue(FPRegisterID input, RegisterID dest, FPRegisterID scratch);
     ResultCondition reduceVectorAllTrue(SIMDInfo, FPRegisterID input, RegisterID dest, FPRegisterID scratch);

@@ -550,7 +550,7 @@ void MacroAssemblerARMv7::vectorBitwiseSelect(FPRegisterID left, FPRegisterID ri
 void MacroAssemblerARMv7::vectorAdd(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest)
 {
     if (info.lane == SIMDLane::f32x4)
-        m_assembler.vadd_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+        forEachFloat32Lane(left, right, dest, [&](auto l, auto r) { m_assembler.vadd(l, l, r); });
     else if (info.lane == SIMDLane::f64x2)
         forEachVectorHalf([&](auto half) { m_assembler.vadd(half(dest), half(left), half(right)); });
     else
@@ -560,7 +560,7 @@ void MacroAssemblerARMv7::vectorAdd(SIMDInfo info, FPRegisterID left, FPRegister
 void MacroAssemblerARMv7::vectorSub(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest)
 {
     if (info.lane == SIMDLane::f32x4)
-        m_assembler.vsub_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+        forEachFloat32Lane(left, right, dest, [&](auto l, auto r) { m_assembler.vsub(l, l, r); });
     else if (info.lane == SIMDLane::f64x2)
         forEachVectorHalf([&](auto half) { m_assembler.vsub(half(dest), half(left), half(right)); });
     else
@@ -570,7 +570,7 @@ void MacroAssemblerARMv7::vectorSub(SIMDInfo info, FPRegisterID left, FPRegister
 void MacroAssemblerARMv7::vectorMul(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest)
 {
     if (info.lane == SIMDLane::f32x4)
-        m_assembler.vmul_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+        forEachFloat32Lane(left, right, dest, [&](auto l, auto r) { m_assembler.vmul(l, l, r); });
     else if (info.lane == SIMDLane::f64x2)
         forEachVectorHalf([&](auto half) { m_assembler.vmul(half(dest), half(left), half(right)); });
     else
@@ -624,6 +624,34 @@ void MacroAssemblerARMv7::vectorDiv(SIMDInfo info, FPRegisterID left, FPRegister
     });
 }
 
+void MacroAssemblerARMv7::vectorMinMaxFloat32(bool isMin, bool isPseudo, FPRegisterID left, FPRegisterID right, FPRegisterID dest)
+{
+    RegisterID rightBits = getCachedDataTempRegisterIDAndInvalidate();
+    RegisterID equalBits = getCachedAddressTempRegisterIDAndInvalidate();
+    forEachFloat32Lane(left, right, dest, [&](auto l, auto r) {
+        m_assembler.vmov(rightBits, r);
+        if (!isPseudo) {
+            // For equal lanes select the right signed zero regardless of operand order.
+            m_assembler.vmov(equalBits, l);
+            if (isMin)
+                or32(rightBits, equalBits);
+            else
+                and32(rightBits, equalBits);
+        }
+        m_assembler.vcmp(l, r);
+        m_assembler.vmrs();
+        m_assembler.it(isMin ? ARMv7Assembler::ConditionGT : ARMv7Assembler::ConditionMI);
+        m_assembler.vmov(l, rightBits);
+        // Pseudo min and max keep the left lane on equality or unordered inputs.
+        if (!isPseudo) {
+            m_assembler.it(ARMv7Assembler::ConditionEQ);
+            m_assembler.vmov(l, equalBits);
+            m_assembler.it(ARMv7Assembler::ConditionVS);
+            m_assembler.vadd(l, l, r);
+        }
+    });
+}
+
 void MacroAssemblerARMv7::vectorMinMaxFloat64(bool isMin, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
 {
     FPRegisterID result = vectorLowHalf(scratch);
@@ -652,7 +680,7 @@ void MacroAssemblerARMv7::vectorMinMaxFloat64(bool isMin, FPRegisterID left, FPR
 void MacroAssemblerARMv7::vectorMin(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
 {
     if (info.lane == SIMDLane::f32x4)
-        m_assembler.vmin_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+        vectorMinMaxFloat32(true, false, left, right, dest);
     else if (info.lane == SIMDLane::f64x2)
         vectorMinMaxFloat64(true, left, right, dest, scratch);
     else
@@ -662,7 +690,7 @@ void MacroAssemblerARMv7::vectorMin(SIMDInfo info, FPRegisterID left, FPRegister
 void MacroAssemblerARMv7::vectorMax(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
 {
     if (info.lane == SIMDLane::f32x4)
-        m_assembler.vmax_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+        vectorMinMaxFloat32(false, false, left, right, dest);
     else if (info.lane == SIMDLane::f64x2)
         vectorMinMaxFloat64(false, left, right, dest, scratch);
     else
@@ -673,8 +701,8 @@ void MacroAssemblerARMv7::vectorMax(SIMDInfo info, FPRegisterID left, FPRegister
 void MacroAssemblerARMv7::vectorPmin(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
 {
     if (info.lane == SIMDLane::f32x4) {
-        m_assembler.vcgt_f32(vectorRegister(scratch), vectorRegister(left), vectorRegister(right));
-        m_assembler.vbsl(vectorRegister(scratch), vectorRegister(right), vectorRegister(left));
+        vectorMinMaxFloat32(true, true, left, right, dest);
+        return;
     } else {
         ASSERT(info.lane == SIMDLane::f64x2);
         forEachVectorHalf([&](auto half) {
@@ -692,8 +720,8 @@ void MacroAssemblerARMv7::vectorPmin(SIMDInfo info, FPRegisterID left, FPRegiste
 void MacroAssemblerARMv7::vectorPmax(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
 {
     if (info.lane == SIMDLane::f32x4) {
-        m_assembler.vcgt_f32(vectorRegister(scratch), vectorRegister(right), vectorRegister(left));
-        m_assembler.vbsl(vectorRegister(scratch), vectorRegister(right), vectorRegister(left));
+        vectorMinMaxFloat32(false, true, left, right, dest);
+        return;
     } else {
         ASSERT(info.lane == SIMDLane::f64x2);
         forEachVectorHalf([&](auto half) {
@@ -860,32 +888,15 @@ void MacroAssemblerARMv7::compareFloatingPointVector(DoubleCondition cond, SIMDI
     }
 
     ASSERT(info.lane == SIMDLane::f32x4);
-    FPQuadRegisterID d = vectorRegister(dest);
-    FPQuadRegisterID l = vectorRegister(left);
-    FPQuadRegisterID r = vectorRegister(right);
-    switch (cond) {
-    case DoubleEqualAndOrdered:
-        m_assembler.vceq_f32(d, l, r);
-        return;
-    case DoubleNotEqualOrUnordered:
-        m_assembler.vceq_f32(d, l, r);
-        m_assembler.vmvn(d, d);
-        return;
-    case DoubleGreaterThanAndOrdered:
-        m_assembler.vcgt_f32(d, l, r);
-        return;
-    case DoubleGreaterThanOrEqualAndOrdered:
-        m_assembler.vcge_f32(d, l, r);
-        return;
-    case DoubleLessThanAndOrdered:
-        m_assembler.vcgt_f32(d, r, l);
-        return;
-    case DoubleLessThanOrEqualAndOrdered:
-        m_assembler.vcge_f32(d, r, l);
-        return;
-    default: // WebAssembly has no others.
-        RELEASE_ASSERT_NOT_REACHED();
-    }
+    RegisterID mask = getCachedDataTempRegisterIDAndInvalidate();
+    forEachFloat32Lane(left, right, dest, [&](auto l, auto r) {
+        m_assembler.vcmp(l, r);
+        m_assembler.vmrs();
+        m_assembler.it(armV7Condition(cond), false);
+        m_assembler.mvn(mask, ARMThumbImmediate::makeUInt16(0));
+        m_assembler.mov(mask, ARMThumbImmediate::makeUInt16(0));
+        m_assembler.vmov(l, mask);
+    });
 }
 
 void MacroAssemblerARMv7::vectorNarrow(SIMDInfo info, FPRegisterID lower, FPRegisterID upper, FPRegisterID dest, FPRegisterID scratch)
