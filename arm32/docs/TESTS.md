@@ -66,7 +66,7 @@ The engine as on `main` on 1 January 2027, `clang-18 -O2` for a Cortex-A7. "Eage
 | WebAssembly's official tests (`wasm/spec-tests`), default and eager | 93 and 93 pass, none fail |
 | `JSTests/es6` | 595 pass, 10 fail: just those WebKit's own list expects to |
 | The tests about regular expressions in `mozilla` and `LayoutTests`, default and eager | 111 and 111 pass, none fail; 52 and 52 pass, none fail |
-| `arm32/test/wasm-random.js`, 11,000 random programs | The same results as node on all |
+| `arm32/test/wasm-random.js`, 4,000 random programs | The same results as node on all |
 | `arm32/test/random.sh`, 300 random programs | The same results with and without the compilers |
 | `arm32/test/no-c-loop.sh` | Passes: compiled by Baseline, DFG and BBQ |
 
