@@ -17,7 +17,7 @@ What's needed: Ubuntu or Debian with `clang-18 lld-18 cmake ninja-build ruby pyt
 
 `tests.py` begins anew at every start; `--continue` goes on where it was stopped. It ends with an error if a test fails that isn't in [known-failures.txt](../test/known-failures.txt). Tests out of `LayoutTests` have to be fetched first; [fetch.sh](../fetch.sh) shows how.
 
-To count instructions, build the small plugin first. Speed also needs WebKit's benchmarks, which this repository leaves out:
+Counting instructions needs a small plugin, and a QEMU 9 or later that takes plugins. `qemu-user` from Ubuntu or Debian doesn't, so build one from QEMU's source: `./configure --target-list=arm-linux-user --enable-plugins && make`, then `export QEMU=.../build/qemu-arm`. Speed also needs WebKit's benchmarks, which this repository leaves out:
 
     arm32/test/nocloop/build.sh
     arm32/fetch.sh PerformanceTests/JetStream2 PerformanceTests/SunSpider
