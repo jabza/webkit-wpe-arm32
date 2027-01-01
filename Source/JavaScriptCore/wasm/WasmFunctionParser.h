@@ -274,6 +274,11 @@ private:
     using UnaryOperationHandler = PartialResult (Context::*)(ExpressionType, ExpressionType&);
     [[nodiscard]] PartialResult unaryCase(OpType, UnaryOperationHandler, Type returnType, Type operandType);
     [[nodiscard]] PartialResult unaryCompareCase(OpType, UnaryOperationHandler, Type returnType, Type operandType);
+#if ENABLE(WEBASSEMBLY_SIMD)
+    [[nodiscard]] PartialResult tryFuseLoadWithReplaceLane(TypedExpression pointer, uint64_t offset, uint8_t memoryIndex, bool& didFuse);
+    [[nodiscard]] PartialResult tryFuseExtractLaneWithStore(SIMDLane, uint8_t laneIndex, TypedExpression vector, bool& didFuse);
+    [[nodiscard]] PartialResult tryFuseVectorTestWithBranch(SIMDLaneOperation, SIMDInfo, TypedExpression vector, bool& didFuse);
+#endif
     using BinaryOperationHandler = PartialResult (Context::*)(ExpressionType, ExpressionType, ExpressionType&);
     [[nodiscard]] PartialResult binaryCase(OpType, BinaryOperationHandler, Type returnType, Type lhsType, Type rhsType);
     [[nodiscard]] PartialResult binaryCompareCase(OpType, BinaryOperationHandler, Type returnType, Type lhsType, Type rhsType);
@@ -291,7 +296,7 @@ private:
     [[nodiscard]] PartialResult atomicNotify(ExtAtomicOpType);
     [[nodiscard]] PartialResult atomicFence(ExtAtomicOpType);
 
-#if ENABLE(B3_JIT)
+#if ENABLE(WEBASSEMBLY_SIMD)
     template<bool isReachable, typename = void>
     [[nodiscard]] PartialResult simd(SIMDLaneOperation, SIMDLane, SIMDSignMode, B3::Air::Arg optionalRelation = { });
 #endif
@@ -768,6 +773,16 @@ auto FunctionParser<Context>::load(Type memoryType) -> PartialResult
     WASM_TRY_POP_EXPRESSION_STACK_INTO(pointer, "load pointer"_s);
 
     WASM_VALIDATOR_FAIL_IF(pointer.type().kind != m_info.memory(memoryIndex).addressType().asWasmTypeKind(), m_currentOpcode, " pointer type mismatch"_s);
+
+#if ENABLE(WEBASSEMBLY_SIMD)
+    if constexpr (Context::shouldFuseVectorOperations) {
+        bool didFuse = false;
+        WASM_FAIL_IF_HELPER_FAILS(tryFuseLoadWithReplaceLane(pointer, offset, memoryIndex, didFuse));
+        if (didFuse)
+            return { };
+    }
+#endif
+
     ExpressionType result;
     WASM_TRY_ADD_TO_CONTEXT(load(static_cast<LoadOpType>(m_currentOpcode), pointer, result, offset, memoryIndex));
     m_expressionStack.constructAndAppend(memoryType, result);
@@ -1027,7 +1042,164 @@ auto FunctionParser<Context>::atomicFence(ExtAtomicOpType op) -> PartialResult
     return { };
 }
 
-#if ENABLE(B3_JIT)
+#if ENABLE(WEBASSEMBLY_SIMD)
+// For lack of a better instruction compilers often load a lane as a number and then put it into the vector, as f32.load with
+// f32x4.replace_lane. That is v128.load32_lane with the vector below the pointer on the stack.
+template<typename Context>
+auto FunctionParser<Context>::tryFuseLoadWithReplaceLane(TypedExpression pointer, uint64_t offset, uint8_t memoryIndex, bool& didFuse) -> PartialResult
+{
+    auto replacementFor = [](OpType load, uint32_t next) -> std::optional<SIMDLaneOperation> {
+        switch (static_cast<ExtSIMDOpType>(next)) {
+        case ExtSIMDOpType::I8x16ReplaceLane:
+            if (load == OpType::I32Load8U || load == OpType::I32Load8S)
+                return SIMDLaneOperation::LoadLane8;
+            break;
+        case ExtSIMDOpType::I16x8ReplaceLane:
+            if (load == OpType::I32Load16U || load == OpType::I32Load16S)
+                return SIMDLaneOperation::LoadLane16;
+            break;
+        case ExtSIMDOpType::I32x4ReplaceLane:
+            if (load == OpType::I32Load)
+                return SIMDLaneOperation::LoadLane32;
+            break;
+        case ExtSIMDOpType::F32x4ReplaceLane:
+            if (load == OpType::F32Load)
+                return SIMDLaneOperation::LoadLane32;
+            break;
+        case ExtSIMDOpType::I64x2ReplaceLane:
+            if (load == OpType::I64Load)
+                return SIMDLaneOperation::LoadLane64;
+            break;
+        case ExtSIMDOpType::F64x2ReplaceLane:
+            if (load == OpType::F64Load)
+                return SIMDLaneOperation::LoadLane64;
+            break;
+        default:
+            break;
+        }
+        return std::nullopt;
+    };
+
+    uint8_t nextOpcode;
+    if (!pointer.type().isI32() || !peekUInt8(nextOpcode) || nextOpcode != OpType::ExtSIMD)
+        return { };
+    if (m_expressionStack.size() <= m_currentStackBegin || !m_expressionStack.last().type().isV128())
+        return { };
+
+    auto offsetOfNextOpcode = m_offset;
+    uint32_t nextExtendedOpcode;
+    std::optional<SIMDLaneOperation> op;
+    if (parseUInt8(nextOpcode) && parseVarUInt32(nextExtendedOpcode))
+        op = replacementFor(m_currentOpcode, nextExtendedOpcode);
+    if (!op) {
+        m_offset = offsetOfNextOpcode;
+        return { };
+    }
+
+    uint8_t laneIndex;
+    uint8_t laneCount = 16;
+    if (op == SIMDLaneOperation::LoadLane16)
+        laneCount = 8;
+    else if (op == SIMDLaneOperation::LoadLane32)
+        laneCount = 4;
+    else if (op == SIMDLaneOperation::LoadLane64)
+        laneCount = 2;
+    WASM_FAIL_IF_HELPER_FAILS(parseImmLaneIdx(laneCount, laneIndex));
+
+    TypedExpression vector;
+    WASM_TRY_POP_EXPRESSION_STACK_INTO(vector, "vector argument"_s);
+
+    m_context.notifyFunctionUsesSIMD();
+    ExpressionType result;
+    WASM_TRY_ADD_TO_CONTEXT(addSIMDLoadLane(*op, pointer, vector, offset, laneIndex, result, memoryIndex));
+    m_expressionStack.constructAndAppend(Types::V128, result);
+    didFuse = true;
+    return { };
+}
+
+// The other way: f32x4.extract_lane with f32.store behind it is v128.store32_lane.
+template<typename Context>
+auto FunctionParser<Context>::tryFuseExtractLaneWithStore(SIMDLane lane, uint8_t laneIndex, TypedExpression vector, bool& didFuse) -> PartialResult
+{
+    uint8_t nextOpcode;
+    if (!peekUInt8(nextOpcode))
+        return { };
+    SIMDLaneOperation op;
+    if (lane == SIMDLane::i8x16 && nextOpcode == OpType::I32Store8)
+        op = SIMDLaneOperation::StoreLane8;
+    else if (lane == SIMDLane::i16x8 && nextOpcode == OpType::I32Store16)
+        op = SIMDLaneOperation::StoreLane16;
+    else if ((lane == SIMDLane::i32x4 && nextOpcode == OpType::I32Store) || (lane == SIMDLane::f32x4 && nextOpcode == OpType::F32Store))
+        op = SIMDLaneOperation::StoreLane32;
+    else if ((lane == SIMDLane::i64x2 && nextOpcode == OpType::I64Store) || (lane == SIMDLane::f64x2 && nextOpcode == OpType::F64Store))
+        op = SIMDLaneOperation::StoreLane64;
+    else
+        return { };
+    if (m_expressionStack.size() <= m_currentStackBegin || !m_expressionStack.last().type().isI32())
+        return { }; // That is a memory with pointers of 64 bits, or an error, which the store finds.
+
+    bool didParseNextOpcode = parseUInt8(nextOpcode);
+    ASSERT_UNUSED(didParseNextOpcode, didParseNextOpcode);
+    OpType store = static_cast<OpType>(nextOpcode);
+
+    WASM_VALIDATOR_FAIL_IF(!m_info.memoryCount(), "store instruction without memory"_s);
+    uint32_t alignment;
+    uint32_t offset;
+    uint8_t memoryIndex;
+    WASM_PARSER_FAIL_IF(!parseVarUInt32(alignment), "can't get store alignment"_s);
+    WASM_PARSER_FAIL_IF(!parseMemoryIndexAndFixupAlignment(alignment, memoryIndex), "can't get memory index"_s);
+    WASM_PARSER_FAIL_IF(alignment > memoryLog2Alignment(store), "byte alignment "_s, 1ull << alignment, " exceeds store's natural alignment "_s, 1ull << memoryLog2Alignment(store));
+    WASM_VALIDATOR_FAIL_IF(m_info.memory(memoryIndex).isMemory64(), store, " pointer type mismatch"_s);
+    WASM_PARSER_FAIL_IF(!parseVarUInt32(offset), "can't get store offset"_s);
+
+    TypedExpression pointer;
+    WASM_TRY_POP_EXPRESSION_STACK_INTO(pointer, "store pointer"_s);
+    WASM_TRY_ADD_TO_CONTEXT(addSIMDStoreLane(op, pointer, vector, offset, laneIndex, memoryIndex));
+    didFuse = true;
+    return { };
+}
+
+// As unaryCompareCase() does it for i32.eqz.
+template<typename Context>
+auto FunctionParser<Context>::tryFuseVectorTestWithBranch(SIMDLaneOperation op, SIMDInfo info, TypedExpression vector, bool& didFuse) -> PartialResult
+{
+    uint8_t nextOpcode;
+    if (!peekUInt8(nextOpcode) || (nextOpcode != OpType::BrIf && nextOpcode != OpType::If))
+        return { };
+
+    bool didParseNextOpcode = parseUInt8(nextOpcode);
+    ASSERT_UNUSED(didParseNextOpcode, didParseNextOpcode);
+    didFuse = true;
+
+    if (nextOpcode == OpType::BrIf) {
+        uint32_t target;
+        WASM_FAIL_IF_HELPER_FAILS(parseBranchTarget(target));
+
+        ControlType& data = m_controlStack[m_controlStack.size() - 1 - target].controlData;
+        WASM_FAIL_IF_HELPER_FAILS(checkBranchTarget(data, Conditional));
+        WASM_TRY_ADD_TO_CONTEXT(addFusedBranchVectorTest(op, info, data, vector, expressionStack()));
+        return { };
+    }
+
+    BlockSignature inlineSignature;
+    WASM_PARSER_FAIL_IF(!parseBlockSignatureAndNotifySIMDUseIfNeeded(inlineSignature), "can't get if's signature"_s);
+
+    const uint32_t argumentCount = inlineSignature.argumentCount();
+    WASM_FAIL_IF_HELPER_FAILS(checkArgumentsAndWiden(inlineSignature));
+    const uint32_t parentStackHeight = m_expressionStack.size() - argumentCount;
+
+    auto args = m_expressionStack.mutableSpan().last(argumentCount);
+    ControlType control;
+    WASM_TRY_ADD_TO_CONTEXT(addFusedIfVectorTest(op, info, vector, WTF::move(inlineSignature), args, control));
+    FixedVector<TypedExpression> elseSave;
+    if (argumentCount)
+        elseSave = FixedVector<TypedExpression>::createWithSizeFromGenerator(argumentCount, [&](size_t i) { return m_expressionStack[parentStackHeight + i]; });
+    ASSERT(m_currentStackBegin == parentEntryBegin());
+    m_controlStack.constructAndAppend(WTF::move(elseSave), parentStackHeight, getLocalInitStackHeight(), WTF::move(control));
+    m_currentStackBegin = parentStackHeight;
+    return { };
+}
+
 template<typename Context>
 template<bool isReachable, typename>
 auto FunctionParser<Context>::simd(SIMDLaneOperation op, SIMDLane lane, SIMDSignMode signMode, B3::Air::Arg optionalRelation) -> PartialResult
@@ -1403,6 +1575,13 @@ auto FunctionParser<Context>::simd(SIMDLaneOperation op, SIMDLane lane, SIMDSign
         WASM_TRY_POP_EXPRESSION_STACK_INTO(v, "vector argument"_s);
         WASM_VALIDATOR_FAIL_IF(v.type() != Types::V128, "type mismatch for argument 0"_s);
 
+        if constexpr (Context::shouldFuseVectorOperations) {
+            bool didFuse = false;
+            WASM_FAIL_IF_HELPER_FAILS(tryFuseExtractLaneWithStore(lane, laneIdx, v, didFuse));
+            if (didFuse)
+                return { };
+        }
+
         if (Context::tierSupportsSIMD()) {
             ExpressionType result;
             WASM_TRY_ADD_TO_CONTEXT(addSIMDExtractLane(SIMDInfo { lane, signMode }, laneIdx, v, result));
@@ -1442,6 +1621,15 @@ auto FunctionParser<Context>::simd(SIMDLaneOperation op, SIMDLane lane, SIMDSign
         TypedExpression v;
         WASM_TRY_POP_EXPRESSION_STACK_INTO(v, "vector argument"_s);
         WASM_VALIDATOR_FAIL_IF(v.type() != Types::V128, "type mismatch for argument 0"_s);
+
+        if constexpr (Context::shouldFuseVectorOperations) {
+            if (op != SIMDLaneOperation::Bitmask) {
+                bool didFuse = false;
+                WASM_FAIL_IF_HELPER_FAILS(tryFuseVectorTestWithBranch(op, SIMDInfo { lane, signMode }, v, didFuse));
+                if (didFuse)
+                    return { };
+            }
+        }
 
         if (Context::tierSupportsSIMD()) {
             ExpressionType result;
@@ -3954,7 +4142,7 @@ auto FunctionParser<Context>::parseExpression() -> PartialResult
 
         return { };
     }
-    #if ENABLE(B3_JIT)
+    #if ENABLE(WEBASSEMBLY_SIMD)
         case ExtSIMD: {
             WASM_PARSER_FAIL_IF(!Options::useWasmSIMD(), "wasm-simd is not enabled"_s);
             m_context.notifyFunctionUsesSIMD();
@@ -3964,8 +4152,10 @@ auto FunctionParser<Context>::parseExpression() -> PartialResult
             constexpr bool isReachable = true;
 
             ExtSIMDOpType op = static_cast<ExtSIMDOpType>(m_currentExtOp);
+#if ENABLE(WEBASSEMBLY_OMGJIT)
             if (Options::dumpWasmOpcodeStatistics()) [[unlikely]]
                 WasmOpcodeCounter::singleton().increment(op);
+#endif
 
             switch (op) {
             #define CREATE_SIMD_CASE(name, _, laneOp, lane, signMode) case ExtSIMDOpType::name: return simd<isReachable>(SIMDLaneOperation::laneOp, lane, signMode);
@@ -4595,7 +4785,7 @@ auto FunctionParser<Context>::parseUnreachableExpression() -> PartialResult
     }
 #undef CREATE_ATOMIC_CASE
 
-#if ENABLE(B3_JIT)
+#if ENABLE(WEBASSEMBLY_SIMD)
     case ExtSIMD: {
         WASM_PARSER_FAIL_IF(!Options::useWasmSIMD(), "wasm-simd is not enabled"_s);
         m_context.notifyFunctionUsesSIMD();
