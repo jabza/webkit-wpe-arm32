@@ -53,6 +53,15 @@ static const double s_strictThresholdFraction = 0.5;
 static const std::optional<double> s_killThresholdFraction;
 static const Seconds s_pollInterval = 30_s;
 
+// A relief throws away compiled code, style data and decoded pictures, which the page then makes again. So however
+// often the memory is measured, the same relief comes back no sooner than this. A little less than the usual poll
+// interval, so that with that one every measurement still brings its relief.
+static constexpr Seconds s_reliefRepeatInterval = 29_s;
+
+// A large piece of video is copied several times on its way in, and the memory falls back seconds later. So one
+// measurement above the kill threshold isn't enough.
+static constexpr unsigned s_measurementsAboveKillThresholdBeforeKill = 3;
+
 static std::atomic<bool> s_hasCreatedMemoryPressureHandler { true };
 
 MemoryPressureHandler& MemoryPressureHandler::singleton()
@@ -184,12 +193,23 @@ void MemoryPressureHandler::shrinkOrDie(size_t killThreshold)
 {
     RELEASE_LOG(MemoryPressure, "Process is above the memory kill threshold. Trying to shrink down.");
     releaseMemory(Critical::Yes, Synchronous::Yes);
+    m_lastRelief = MonotonicTime::now();
+    m_lastReliefPolicy = MemoryUsagePolicy::Strict;
 
     size_t footprint = memoryFootprint();
     RELEASE_LOG(MemoryPressure, "New memory footprint: %zu MB", footprint / MB);
 
     if (footprint < killThreshold) {
         RELEASE_LOG(MemoryPressure, "Shrank below memory kill threshold. Process gets to live.");
+        m_measurementsAboveKillThreshold = 0;
+        setMemoryUsagePolicyBasedOnFootprint(footprint);
+        return;
+    }
+
+    // An eighth above the threshold it is no passing peak any more: no waiting then.
+    bool isFarAbove = footprint >= killThreshold + killThreshold / 8;
+    if (!isFarAbove && ++m_measurementsAboveKillThreshold < s_measurementsAboveKillThresholdBeforeKill) {
+        RELEASE_LOG(MemoryPressure, "Still above memory kill threshold, measurement %u of %u.", m_measurementsAboveKillThreshold, s_measurementsAboveKillThresholdBeforeKill);
         setMemoryUsagePolicyBasedOnFootprint(footprint);
         return;
     }
@@ -239,7 +259,18 @@ void MemoryPressureHandler::measurementTimerFired()
         return;
     }
 
+    m_measurementsAboveKillThreshold = 0;
     setMemoryUsagePolicyBasedOnFootprint(footprint);
+
+    if (m_memoryUsagePolicy == MemoryUsagePolicy::Unrestricted)
+        return;
+
+    // Below a threshold and back above it is no reason for another relief either: only a stricter one doesn't wait.
+    auto now = MonotonicTime::now();
+    if (m_memoryUsagePolicy <= m_lastReliefPolicy && now - m_lastRelief < s_reliefRepeatInterval)
+        return;
+    m_lastRelief = now;
+    m_lastReliefPolicy = m_memoryUsagePolicy;
 
     switch (m_memoryUsagePolicy) {
     case MemoryUsagePolicy::Unrestricted:

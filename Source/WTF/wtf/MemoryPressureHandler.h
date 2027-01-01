@@ -32,6 +32,7 @@
 #include <wtf/FastMalloc.h>
 #include <wtf/Forward.h>
 #include <wtf/Function.h>
+#include <wtf/MonotonicTime.h>
 #include <wtf/RunLoop.h>
 
 #if OS(WINDOWS)
@@ -247,6 +248,10 @@ private:
     WebsamProcessState m_processState { WebsamProcessState::Inactive };
     
     MemoryUsagePolicy m_memoryUsagePolicy { MemoryUsagePolicy::Unrestricted };
+
+    unsigned m_measurementsAboveKillThreshold { 0 };
+    MemoryUsagePolicy m_lastReliefPolicy { MemoryUsagePolicy::Unrestricted };
+    MonotonicTime m_lastRelief;
 
     std::unique_ptr<RunLoop::Timer>m_measurementTimer;
     WTF::Function<void()> m_memoryKillCallback;
