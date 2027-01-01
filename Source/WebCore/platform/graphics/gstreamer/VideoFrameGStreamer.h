@@ -96,9 +96,9 @@ public:
         System,
 #if USE(GSTREAMER_GL)
         GL,
-#if USE(GBM)
-        DMABuf
 #endif
+#if USE(GBM)
+        DMABuf,
 #endif
     };
     MemoryType memoryType() const { return m_memoryType; }

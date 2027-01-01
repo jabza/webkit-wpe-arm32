@@ -43,13 +43,13 @@
 
 #if USE(GBM)
 #include <drm_fourcc.h>
+#include <gst/allocators/gstdmabuf.h>
 #if GST_CHECK_VERSION(1, 24, 0)
 #include <gst/video/video-info-dma.h>
 #endif // GST_CHECK_VERSION(1, 24, 0)
 #endif // USE(GBM)
 
 #if USE(GSTREAMER_GL)
-#include <gst/allocators/gstdmabuf.h>
 #include <gst/gl/gl.h>
 #endif
 
@@ -613,9 +613,11 @@ void VideoFrame::copyTo(std::span<uint8_t> destination, VideoPixelFormat pixelFo
         break;
 #if USE(GSTREAMER_GL)
     case VideoFrameGStreamer::MemoryType::GL:
+#endif
 #if USE(GBM)
     case VideoFrameGStreamer::MemoryType::DMABuf:
 #endif
+#if USE(GSTREAMER_GL) || USE(GBM)
         inputSample = self.downloadSample();
         break;
 #endif
@@ -809,20 +811,23 @@ void VideoFrameGStreamer::setMemoryTypeFromCaps()
         return;
     }
 
-#if USE(GSTREAMER_GL)
 #if USE(GBM)
     if (gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_DMABUF)) {
         m_memoryType = MemoryType::DMABuf;
         return;
     }
 #endif // USE(GBM)
+#if USE(GSTREAMER_GL)
     if (gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_GL_MEMORY)) {
         m_memoryType = MemoryType::GL;
         return;
     }
 #else
-    m_memoryType = MemoryType::Unsupported;
-    return;
+    // Software decoders still attach a memory:SystemMemory feature, which can be mapped.
+    if (!gst_caps_features_is_any(features) && !gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_SYSTEM_MEMORY)) {
+        m_memoryType = MemoryType::Unsupported;
+        return;
+    }
 #endif // USE(GSTREAMER_GL)
     m_memoryType = MemoryType::System;
 }
