@@ -33,6 +33,11 @@ Run `arm32/test/jsc-without-capstone.sh BUILD_DIR -DCMAKE_TOOLCHAIN_FILE=...`
 to check the generated header. Tested by cross-configuring for Cortex-A7 with
 Buildroot GCC 16 and CMake 4.2.3, without running code on a device.
 
+The 32-bit DFG uses `JSSet::offsetOfStorage()` directly. Its own translation
+unit now includes the definition. With GCC 16.2.0 targeting Cortex-A7 Thumb-2,
+`arm32/test/compile-dfg32.sh BUILD_DIR` failed on the incomplete type before
+the change and produced an ARM EABI5 object afterwards. This is a compile test.
+
 ## The browser around it
 
 | What | From |
