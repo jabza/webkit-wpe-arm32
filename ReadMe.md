@@ -1,4 +1,4 @@
-# Unofficial WPE WebKit for 32-bit ARM
+# Unofficial WPE WebKit fork optimised for 32-bit ARM platforms 
 
 An unofficial fork of [WPE WebKit](https://wpewebkit.org), the version of WebKit made for embedded devices, optimised for 32-bit ARM chips. It aims to be the fastest and most complete web engine these chips can run.
 
