@@ -195,9 +195,32 @@ bool isX86_64_AVX()
 #endif
 
 #if CPU(ARM_THUMB2) && OS(LINUX) && __has_include(<sys/auxv.h>)
+// Linux before 3.11 has no HWCAP_LPAE, but it names the processor. Of Arm's own, the Cortex-A7, A12, A15, A17 and every
+// ARMv8 one have LPAE. Any other counts as without.
+static bool isProcessorWithLPAE()
+{
+    FILE* file = fopen("/proc/cpuinfo", "r");
+    if (!file)
+        return false;
+
+    bool result = false;
+    unsigned implementer = 0;
+    unsigned part = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "CPU implementer : %x", &implementer) == 1 || sscanf(line, "CPU part : %x", &part) != 1)
+            continue;
+        result = implementer == 0x41 && (part == 0xc07 || part == 0xc0d || part == 0xc0e || part == 0xc0f || part >> 8 == 0xd);
+        if (!result)
+            break;
+    }
+    fclose(file);
+    return result;
+}
+
 bool isARMv7_LPAE()
 {
-    static const bool result = getauxval(AT_HWCAP) & HWCAP_LPAE;
+    static const bool result = (getauxval(AT_HWCAP) & HWCAP_LPAE) || isProcessorWithLPAE();
     return result;
 }
 #endif

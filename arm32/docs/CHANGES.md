@@ -22,6 +22,7 @@ This needs the history, so clone with `--filter=blob:none` instead of `--depth 1
 | Regular expressions are compiled. 2.52 didn't do that on 32-bit | "Regular expressions are compiled on 32-bit too" |
 | `/\u212a/i` no longer finds a `k`. This one is wrong on 64-bit as well | "Yarr's interpreter: a letter without twins matches only itself" |
 | 52 million instructions less at every start | "Make the list of all time zones when it's first needed" |
+| Code is compiled in the background on a Linux before 3.11 too | "Know a Cortex-A7 or newer by its name when the kernel says nothing about LPAE" |
 
 ### Building JSCOnly
 

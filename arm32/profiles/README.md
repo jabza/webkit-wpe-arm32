@@ -33,6 +33,8 @@ Put these into your toolchain file or `CMAKE_C_FLAGS`, `CMAKE_CXX_FLAGS` and `CM
 - **Compile with clang.** Skia, which paints the pages, only uses NEON with clang. If your system's C++ library is from GCC 16, it has to be clang 20 or later.
 - **`-O2` rather than `-O3`** on chips with small caches. A Cortex-A7 has 32 KB for code per core.
 
+- **Compiling in the background** needs a chip with LPAE, which a Cortex-A5, A8 and A9 don't have. Linux before 3.11 doesn't say whether the chip has it, so there the engine looks up the chip's name: Arm's own Cortex-A7, A12, A15, A17 and the 64-bit ones count as having it, another maker's chip as not. `jsc --dumpOptions=2 2>&1 | grep useConcurrentJIT` shows what it found. Nobody has run this engine on such an old kernel.
+
 ## Graphics
 
 | Chip | What it has | State |
