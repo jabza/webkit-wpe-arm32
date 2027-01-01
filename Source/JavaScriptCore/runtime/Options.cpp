@@ -839,8 +839,11 @@ void Options::notifyOptionsChanged()
 #if !CPU(X86_64) && !CPU(ARM64)
     Options::useConcurrentGC() = false;
     Options::forceUnlinkedDFG() = false;
+#if !ENABLE(WEBASSEMBLY_SIMD)
     Options::useWasmSIMD() = false;
+#endif
     Options::useWasmIPInt() = false;
+    Options::useWasmIPIntSIMD() = false;
     Options::useWasmRelaxedSIMD() = false;
     Options::useWasmMemory64() = false;
     Options::useWasmWideArithmetic() = false;
@@ -958,11 +961,13 @@ void Options::notifyOptionsChanged()
         if (Options::forceAllFunctionsToUseSIMD() && !Options::useWasmSIMD())
             Options::forceAllFunctionsToUseSIMD() = false;
 
+#if !CPU(ARM_THUMB2) // Never runs IPInt, but its generator still reads each function before BBQ does.
         if (Options::useWasmSIMD() && !Options::useWasmIPInt()) {
             // The LLInt is responsible for discovering if functions use SIMD.
             // If we can't run using it, then we should be conservative.
             Options::forceAllFunctionsToUseSIMD() = true;
         }
+#endif
     }
 
     // TODO
