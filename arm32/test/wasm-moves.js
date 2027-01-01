@@ -33,3 +33,4 @@ for (let seed = first; seed < first + many; seed++) {
   if (bad) { wrong++; by[c.kind][1]++; if (wrong < 9) say(`WRONG seed ${seed} ${c.kind} (${c.from}) -> [${c.order}]: ${bad}`); }
 }
 say(`${many} programs, ${wrong} wrong; by kind, tried and wrong: ${JSON.stringify(by)}`);
+if (wrong) throw new Error("WebAssembly argument or result mismatch");

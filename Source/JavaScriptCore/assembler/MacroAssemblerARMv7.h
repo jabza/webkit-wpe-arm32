@@ -1887,10 +1887,9 @@ public:
         if (src == dest)
             return;
 #if CPU(ARM_NEON)
-        loadDouble(src, fpTempRegister);
-        storeDouble(fpTempRegister, dest);
-        loadDouble(src.withOffset(8), fpTempRegister);
-        storeDouble(fpTempRegister, dest.withOffset(8));
+        // Read both halves before writing either. The vector scratch pair is d14 and d15.
+        loadVector(src, vectorScratchRegister);
+        storeVector(vectorScratchRegister, dest);
 #else
         UNREACHABLE_FOR_PLATFORM();
 #endif
@@ -1914,10 +1913,9 @@ public:
         if (src == dest)
             return;
 #if CPU(ARM_NEON)
-        loadDouble(src, fpTempRegister);
-        storeDouble(fpTempRegister, dest);
-        loadDouble(src.withOffset(8), fpTempRegister);
-        storeDouble(fpTempRegister, dest.withOffset(8));
+        // Read both halves before writing either. The vector scratch pair is d14 and d15.
+        loadVector(src, vectorScratchRegister);
+        storeVector(vectorScratchRegister, dest);
 #else
         UNREACHABLE_FOR_PLATFORM();
 #endif

@@ -2160,6 +2160,7 @@ public:
     template<typename Func>
     void emitCCall(Func function, std::span<const Value> arguments, Value& result);
 
+    void emitTailCallShuffle(Vector<Value, 8>&, Vector<Location, 8>&, int32_t);
     void emitTailCall(FunctionSpaceIndex, const RTT& signature, ArgumentList& arguments);
     [[nodiscard]] PartialResult addCall(unsigned, FunctionSpaceIndex, const RTT& signature, ArgumentList& arguments, ResultList& results, CallType = CallType::Call);
 

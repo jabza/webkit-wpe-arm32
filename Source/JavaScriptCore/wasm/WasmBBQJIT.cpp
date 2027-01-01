@@ -4488,6 +4488,54 @@ void BBQJIT::returnValuesFromCall(Vector<Value, N>& results, const RTT& function
     }
 }
 
+void BBQJIT::emitTailCallShuffle(Vector<Value, 8>& sources, Vector<Location, 8>& destinations, int32_t frameOffset)
+{
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    // A v128 can cover two pending moves. Breaking both cycles with d14 would overwrite
+    // part of q7. Stage the stack outputs in the ordinary outgoing argument area, below
+    // all local and temporary slots. Only register destinations then need a parallel move.
+    if (std::ranges::any_of(sources, [](Value value) { return value.type() == TypeKind::V128; })
+        && std::ranges::any_of(destinations, [](Location location) { return location.isStack(); })) {
+        struct Transfer {
+            TypeKind type;
+            Location staging;
+            Location target;
+        };
+        Vector<Transfer, 8> transfers;
+        size_t remaining = 0;
+        for (size_t i = 0; i < sources.size(); ++i) {
+            Location target = destinations[i];
+            if (!target.isStack()) {
+                sources[remaining] = sources[i];
+                destinations[remaining++] = target;
+                continue;
+            }
+            // The target is relative to the new FP. Omit the saved FP and PC as in
+            // the normal caller layout. This also puts the indirect callee in its own slot.
+            int32_t offset = target.asStackOffset() - frameOffset - static_cast<int32_t>(sizeof(CallerFrameAndPC));
+            ASSERT(offset >= 0);
+            Location staging = Location::fromStack(offset - static_cast<int32_t>(m_frameSize));
+            ASSERT(staging.asStackOffset() < target.asStackOffset());
+            emitMove(sources[i], staging);
+            transfers.append(Transfer { sources[i].type(), staging, target });
+        }
+        sources.shrink(remaining);
+        destinations.shrink(remaining);
+        emitShuffle(sources, destinations);
+        // All destinations are displaced upwards by the same amount.
+        std::sort(transfers.begin(), transfers.end(), [](const Transfer& a, const Transfer& b) {
+            return a.target.asStackOffset() > b.target.asStackOffset();
+        });
+        for (auto& transfer : transfers)
+            emitMoveMemory(transfer.type, transfer.staging, transfer.target);
+        return;
+    }
+#else
+    UNUSED_PARAM(frameOffset);
+#endif
+    emitShuffle(sources, destinations);
+}
+
 void BBQJIT::emitTailCall(FunctionSpaceIndex functionIndexSpace, const RTT& signature, ArgumentList& arguments)
 {
     bool isImport = m_info.isImportedFunctionFromFunctionIndexSpace(functionIndexSpace);
@@ -4580,7 +4628,7 @@ void BBQJIT::emitTailCall(FunctionSpaceIndex functionIndexSpace, const RTT& sign
         }
     }
 
-    emitShuffle(resolvedArguments, parameterLocations);
+    emitTailCallShuffle(resolvedArguments, parameterLocations, tailCallStackOffsetFromFP);
 
 #if CPU(ARM64E)
     JIT_COMMENT(m_jit, "Untag our return PC");
@@ -4869,7 +4917,7 @@ void BBQJIT::emitIndirectTailCall(const char* opcode, const Value& callee, GPRRe
         }
     }
 
-    emitShuffle(resolvedArguments, parameterLocations);
+    emitTailCallShuffle(resolvedArguments, parameterLocations, tailCallStackOffsetFromFP);
 
 #if CPU(ARM64E)
     JIT_COMMENT(m_jit, "Untag our return PC");
