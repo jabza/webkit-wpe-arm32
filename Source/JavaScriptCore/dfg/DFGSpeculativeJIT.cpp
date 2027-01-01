@@ -12397,14 +12397,9 @@ void SpeculativeJIT::speculateNumber(Edge edge)
         JSValueRegs(gpr), edge, SpecBytecodeNumber,
         branchIfNotNumber(gpr));
 #else
-    static_assert(JSValue::Int32Tag >= JSValue::LowestTag, "Int32Tag is included in >= JSValue::LowestTag range.");
-    GPRReg tagGPR = value.tagGPR();
-    DFG_TYPE_CHECK(
-        value.jsValueRegs(), edge, ~SpecInt32Only,
-        branchIfInt32(tagGPR));
-    DFG_TYPE_CHECK(
-        value.jsValueRegs(), edge, SpecBytecodeNumber,
-        branch32(AboveOrEqual, tagGPR, TrustedImm32(JSValue::LowestTag)));
+    GPRTemporary temp(this);
+    JSValueRegs regs = value.jsValueRegs();
+    typeCheck(regs, edge, SpecBytecodeNumber, branchIfNotNumber(regs, temp.gpr()));
 #endif
 }
 
