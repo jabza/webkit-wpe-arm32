@@ -444,7 +444,11 @@ public:
     // For code to load from. The constants stay where they are as long as the code does.
     const v128_t* addVectorConstant(v128_t value)
     {
-        for (auto& constant : m_vectorConstants) {
+        // Bound lookup work for functions with many different shuffle masks.
+        size_t end = m_vectorConstants.size();
+        size_t begin = end > 16 ? end - 16 : 0;
+        for (size_t i = end; i > begin; --i) {
+            auto& constant = m_vectorConstants[i - 1];
             if (bitEquals(constant, value))
                 return &constant;
         }
