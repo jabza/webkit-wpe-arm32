@@ -565,6 +565,10 @@ static void disableAllSignalHandlerBasedOptions();
 
 static void overrideDefaults()
 {
+#if CPU(ARM_THUMB2)
+    // JSC reads the generic preference default. Allow explicit opt-in for ARM32 testing.
+    Options::useWasmSIMD() = false;
+#endif
 #if OS(DARWIN)
     if (Options::machExceptionHandlerSandboxPolicy == Options::SandboxPolicy::Block)
         disableAllSignalHandlerBasedOptions();

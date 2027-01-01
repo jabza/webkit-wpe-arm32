@@ -9786,6 +9786,7 @@ WasmSIMDEnabled:
   sharedPreferenceForWebProcess: true
   defaultValue:
     WebKit:
+      CPU(ARM_THUMB2): false
       default: true
 
 WasmTailCallsEnabled:
