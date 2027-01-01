@@ -28,8 +28,8 @@ o = ap.parse_args()
 o.name = o.name or '-'.join([os.environ.get('CPU', 'cortex-a7')] + [re.sub(r'\W+', '-', os.path.splitext(w)[0]) for w in o.what or [os.path.basename(o.list)]])[:120]
 
 def holds(c):
-    """is the condition of a //@ line true here: a 32-bit ARM with the compilers, without FTL, SIMD and much memory?"""
-    for k, v in {'$jitTests': 'True', '$memoryLimited': 'True', '$addressBits': '32', '$isFTLPlatform': 'False', '$isSIMDPlatform': 'False', '$isWasmPlatform': 'True', '$isOMGPlatform': 'False', '$useCompressedHeap': 'False',
+    """is the condition of a //@ line true here: a 32-bit ARM with the compilers and SIMD, without FTL and much memory?"""
+    for k, v in {'$jitTests': 'True', '$memoryLimited': 'True', '$addressBits': '32', '$isFTLPlatform': 'False', '$isSIMDPlatform': 'True', '$isWasmPlatform': 'True', '$isOMGPlatform': 'False', '$useCompressedHeap': 'False',
                  '$architecture': "'arm'", '$hostOS': "'linux'", '$buildType': "'release'", '$model': "'none'"}.items(): c = c.replace(k, v)
     c = re.sub(r'!(?!=)', ' not ', c.replace('||', ' or ').replace('&&', ' and ')); c = re.sub(r'\[([^\]]*)\]\.include\?\((.*?)\)', r'(\2 in [\1])', c)
     try: return bool(eval(c, {}))
@@ -104,9 +104,9 @@ def jobs():
         for w in o.what:
             w = w if os.path.isabs(w) else (L if w.startswith('LayoutTests/') else T) + '/' + w
             if w == T + '/mozilla': files += sorted(w + '/' + f for f in mozilla())
-            elif w == T + '/wasm': # all of it but SIMD, which 32-bit hasn't, and the harnesses
+            elif w == T + '/wasm': # all of it but the harnesses
                 for d, _, names in sorted(os.walk(w)):
-                    if d == w or re.search(r'harness|resources|debugger|/wpt|simd-spec|/modules/', d): continue
+                    if d == w or re.search(r'harness|resources|debugger|/wpt|/modules/', d): continue
                     files += sorted(d + '/' + f for f in names if f.endswith('.wasm' if d.endswith('wast-tests') else ('.js', '.mjs')))
             elif os.path.isdir(w): files += sorted(os.path.join(w, f) for f in os.listdir(w) if f.endswith(('.js', '.mjs')) and not f.startswith('_'))
             else: files.append(w)
