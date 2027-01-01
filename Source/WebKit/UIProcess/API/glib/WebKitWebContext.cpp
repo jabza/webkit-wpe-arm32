@@ -129,8 +129,10 @@ enum {
 #if !ENABLE(2022_GLIB_API)
     PROP_WEBSITE_DATA_MANAGER,
 #endif
-#if PLATFORM(GTK) && !USE(GTK4)
+#if (PLATFORM(GTK) && !USE(GTK4)) || PLATFORM(WPE)
     PROP_PSON_ENABLED,
+#endif
+#if PLATFORM(GTK) && !USE(GTK4)
     PROP_USE_SYSTEM_APPEARANCE_FOR_SCROLLBARS,
 #endif
     PROP_MEMORY_PRESSURE_SETTINGS,
@@ -249,7 +251,7 @@ struct _WebKitWebContextPrivate {
 
     RefPtr<WebProcessPool> processPool;
     bool clientsDetached;
-#if PLATFORM(GTK) && !USE(GTK4)
+#if (PLATFORM(GTK) && !USE(GTK4)) || PLATFORM(WPE)
     bool psonEnabled;
 #endif
 
@@ -366,10 +368,12 @@ static void webkitWebContextGetProperty(GObject* object, guint propID, GValue* v
         g_value_set_object(value, webkit_web_context_get_website_data_manager(context));
         break;
 #endif
-#if PLATFORM(GTK) && !USE(GTK4)
+#if (PLATFORM(GTK) && !USE(GTK4)) || PLATFORM(WPE)
     case PROP_PSON_ENABLED:
         g_value_set_boolean(value, context->priv->psonEnabled);
         break;
+#endif
+#if PLATFORM(GTK) && !USE(GTK4)
     case PROP_USE_SYSTEM_APPEARANCE_FOR_SCROLLBARS:
         ALLOW_DEPRECATED_DECLARATIONS_BEGIN
         g_value_set_boolean(value, webkit_web_context_get_use_system_appearance_for_scrollbars(context));
@@ -401,10 +405,12 @@ static void webkitWebContextSetProperty(GObject* object, guint propID, const GVa
         break;
     }
 #endif
-#if PLATFORM(GTK) && !USE(GTK4)
+#if (PLATFORM(GTK) && !USE(GTK4)) || PLATFORM(WPE)
     case PROP_PSON_ENABLED:
         context->priv->psonEnabled = g_value_get_boolean(value);
         break;
+#endif
+#if PLATFORM(GTK) && !USE(GTK4)
     case PROP_USE_SYSTEM_APPEARANCE_FOR_SCROLLBARS:
         ALLOW_DEPRECATED_DECLARATIONS_BEGIN
         webkit_web_context_set_use_system_appearance_for_scrollbars(context, g_value_get_boolean(value));
@@ -439,7 +445,7 @@ static void webkitWebContextConstructed(GObject* object)
     Ref configuration = API::ProcessPoolConfiguration::create();
     configuration->setInjectedBundlePath(FileSystem::stringFromFileSystemRepresentation(bundleFilename.get()));
     configuration->setUsesWebProcessCache(true);
-#if PLATFORM(GTK) && !USE(GTK4)
+#if (PLATFORM(GTK) && !USE(GTK4)) || PLATFORM(WPE)
     configuration->setProcessSwapsOnNavigation(priv->psonEnabled);
 #else
     configuration->setProcessSwapsOnNavigation(true);
@@ -563,7 +569,7 @@ static void webkit_web_context_class_init(WebKitWebContextClass* webContextClass
             static_cast<GParamFlags>(WEBKIT_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY));
 #endif
 
-#if PLATFORM(GTK) && !USE(GTK4)
+#if (PLATFORM(GTK) && !USE(GTK4)) || PLATFORM(WPE)
     /**
      * WebKitWebContext:process-swap-on-cross-site-navigation-enabled:
      *
@@ -581,9 +587,15 @@ static void webkit_web_context_class_init(WebKitWebContextClass* webContextClass
         g_param_spec_boolean(
             "process-swap-on-cross-site-navigation-enabled",
             nullptr, nullptr,
+#if PLATFORM(WPE)
+            TRUE,
+#else
             FALSE,
+#endif
             static_cast<GParamFlags>(WEBKIT_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY));
+#endif
 
+#if PLATFORM(GTK) && !USE(GTK4)
     /**
      * WebKitWebContext:use-system-appearance-for-scrollbars:
      *
