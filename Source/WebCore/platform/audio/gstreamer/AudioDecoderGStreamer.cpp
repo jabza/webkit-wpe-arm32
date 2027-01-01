@@ -161,14 +161,14 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
 
     ASCIILiteral parser;
     if (codecName.startsWith("mp4a"_s)) {
-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 4, "channels", G_TYPE_INT, config.numberOfChannels, nullptr));
+        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 4, "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), nullptr));
         auto codecData = wrapSpanData(config.description);
         if (codecData)
             gst_caps_set_simple(m_inputCaps.get(), "codec_data", GST_TYPE_BUFFER, codecData.get(), "stream-format", G_TYPE_STRING, "raw", nullptr);
         else
             gst_caps_set_simple(m_inputCaps.get(), "stream-format", G_TYPE_STRING, "adts", nullptr);
     } else if (codecName == "mp3"_s) {
-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 1, "layer", G_TYPE_INT, 3, "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels, "parsed", G_TYPE_BOOLEAN, TRUE, nullptr));
+        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 1, "layer", G_TYPE_INT, 3, "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), "parsed", G_TYPE_BOOLEAN, TRUE, nullptr));
     } else if (codecName == "opus"_s) {
         int channelMappingFamily = config.numberOfChannels <= 2 ? 0 : 1;
         m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-opus", "channel-mapping-family", G_TYPE_INT, channelMappingFamily, nullptr));
@@ -176,9 +176,9 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
         if (m_header)
             parser = "opusparse"_s;
     } else if (codecName == "alaw"_s)
-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-alaw", "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels, nullptr));
+        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-alaw", "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), nullptr));
     else if (codecName == "ulaw"_s)
-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-mulaw", "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels, nullptr));
+        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-mulaw", "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), nullptr));
     else if (codecName == "flac"_s) {
         m_header = wrapSpanData(config.description);
         if (!m_header) {
@@ -214,7 +214,7 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
             return;
         }
         m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, gst_audio_format_to_string(gstPcmFormat),
-            "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels,
+            "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels),
             "layout", G_TYPE_STRING, "interleaved", nullptr));
     } else {
         DEC_WARNING("Unsupported codec");

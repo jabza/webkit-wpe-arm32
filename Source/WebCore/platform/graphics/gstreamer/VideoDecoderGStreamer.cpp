@@ -232,7 +232,7 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
     }
 
     if (config.width && config.height)
-        gst_caps_set_simple(m_inputCaps.get(), "width", G_TYPE_INT, config.width, "height", G_TYPE_INT, config.height, nullptr);
+        gst_caps_set_simple(m_inputCaps.get(), "width", G_TYPE_INT, static_cast<int>(config.width), "height", G_TYPE_INT, static_cast<int>(config.height), nullptr);
 
     m_colorSpaceFromConfig = config.colorSpace;
 
