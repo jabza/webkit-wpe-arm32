@@ -138,3 +138,39 @@ does not establish byte identity.
 Still open for WPE and hardware testing are SQLite write/reload, closing a
 page during a wait, pause cost with 100 live suspensions and memory under
 real tab pressure. Emulator timings cannot resolve the 5 ms target.
+
+## SIMD and JSPI together
+
+OpenFlip tested the engine and test sources in `797e528f` using the
+MSM8905 profile, Bootlin GCC 16.2.0 from Buildroot, hard-float Thumb-2
+and the JSC shell under QEMU Cortex-A7. The engine sources matched the
+integration build. The JSC shared object was 23,779,072 bytes versus
+23,557,172 at `8f829b9e` (+221,900 bytes on disk for both features).
+This is a file-size difference. Resident page memory remains unmeasured.
+
+    export JSC_useWasmSIMD=1
+    arm32/test/tests.py --mode default,eager --match simd wasm/stress
+    arm32/test/tests.py --mode default,eager wasm/simd-spec-tests
+    arm32/test/tests.py --mode default,eager,nocjit --match 'jspi-|329633' wasm/stress wasm/regress/329633.js
+    arm32/test/jsc.sh arm32/test/wasm-moves.js -- 1 5000
+    arm32/test/jsc.sh arm32/test/wasm-random.js -- 1 300 simd
+
+* Stress passed 122 cases across two modes. Directives excluded 24 mode
+  entries. The nine formerly expected failures also passed in all three
+  modes (27 checks). These selections overlap.
+* The 57 specification files passed in both modes (114 cases), including
+  the five f32 failures from the draft. Both new focused regressions and
+  the live-vector integration test also passed in all three modes.
+* The combined JSPI run passed 72 cases, including a test restoring all
+  192 bytes of twelve vectors after two suspensions.
+* All 5,000 argument/result permutations matched Node, as did all 300
+  generated SIMD program results. Default validation rejected SIMD.
+  With explicit opt-in the example produced 42 with either JSPI setting.
+  Baseline, DFG and BBQ were observed in the OpenFlip smoke test.
+
+The shell results do not establish WPE behaviour on pages. Before enabling
+SIMD by default, compare cold and warm runs on real hardware, including
+WebP, TensorFlow.js, MediaPipe and the slow kernels in [the design](SIMD.md).
+Check the 5% maximum slowdown, 2x hand-vectorised target, non-SIMD code
+and memory delta. Handling general executable-memory exhaustion remains
+separate work on the baseline engine.

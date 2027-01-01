@@ -1,5 +1,23 @@
 # SIMD for WebAssembly on 32-bit ARM
 
+## Implementation update from OpenFlip
+
+Fixed-width SIMD on ARM32 is **off by default** for the shell and WPE.
+Set `JSC_useWasmSIMD=1` to exercise it in the shell. Relaxed SIMD remains
+off. ARMv7 NEON flushes subnormals in several floating-point instructions,
+so arithmetic, min/max and comparisons that need gradual underflow use VFP
+per lane. Shuffle moves read a complete vector before either half can be
+overwritten. Mixed-width tail calls stage stack destinations before
+shuffling registers. Constant lookup checks only the last 16 entries.
+
+The five previously failing f32 specification files now pass under
+Cortex-A7 emulation. See [the results](TESTS.md#simd-and-jspi-together).
+The model below predates these changes. Its cycle estimates are historical,
+including the estimates for operations that now use scalar lanes. Native
+end-to-end performance is still unknown.
+
+## Original design and estimates
+
 **Written before the code, as its design.** Where the two differ, the code is right. The line numbers are those of 2.54.6, and the tools it names (`t/…`) aren't in this repository.
 
 **It is worth it and it can be done without making programs slower, if three small things in the compiler come with it.** Written by hand, as the big libraries do it, SIMD takes 3.0 times
