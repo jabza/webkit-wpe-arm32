@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""tests.py --jsc CMD --name NAME [--mode default,eager,nocjit] [--every N] [--match REGEX] [-j N] DIR-OR-FILE ...
+"""tests.py [--jsc CMD] [--name NAME] [--mode default,eager,nocjit] [--every N] [--match REGEX] [-j N] [--continue] DIR-OR-FILE ...
 Runs tests of JSTests the way run-jsc-stress-tests does, but on a pretend ARM: options out of the //@ lines, one line
 per test and mode into $WORK/log/t-NAME.txt (ok, FAIL, TIMEOUT), the end of what failed into log/t-NAME.err.
-Stopped and started again with the same NAME it goes on where it was; --fresh starts from the beginning.
+NAME is the chip and what is tested unless you give one, such as cortex-a7-stress. Every start begins anew; --continue goes on where
+the same command was stopped, for which the engine has to be the same.
+Ends with 0 if nothing failed but what known-failures.txt lists, with 1 if something else did, with 2 if nothing could be tested.
 Paths are those of JSTests (wasm: all of its folders); mozilla/..., LayoutTests/js/script-tests and LayoutTests/fast/regex/script-tests work too."""
 import argparse, concurrent.futures as cf, os, re, subprocess, sys, time, signal
 H = os.path.dirname(os.path.abspath(__file__)); B = os.path.abspath(os.environ.get('WORK', H + '/../work'))
@@ -20,9 +22,10 @@ MODES = {
     'llint': ['--useJIT=false'],
 }
 ap = argparse.ArgumentParser(); a = ap.add_argument
-a('--jsc', default=H + '/jsc.sh'); a('--name', default=os.environ.get('CPU', 'cortex-a7')); a('--mode', default='default,eager'); a('--every', type=int, default=1); a('--offset', type=int, default=0)
-a('--match', default=''); a('-j', type=int, default=2); a('--timeout', type=int, default=240); a('--extra', default=''); a('--list', default=''); a('--repeat', type=int, default=1); a('--fresh', action='store_true'); a('what', nargs='*')
+a('--jsc', default=H + '/jsc.sh'); a('--name', default=''); a('--mode', default='default,eager'); a('--every', type=int, default=1); a('--offset', type=int, default=0)
+a('--match', default=''); a('-j', type=int, default=2); a('--timeout', type=int, default=240); a('--extra', default=''); a('--list', default=''); a('--repeat', type=int, default=1); a('--continue', dest='go_on', action='store_true'); a('what', nargs='*')
 o = ap.parse_args()
+o.name = o.name or '-'.join([os.environ.get('CPU', 'cortex-a7')] + [re.sub(r'\W+', '-', os.path.splitext(w)[0]) for w in o.what or [os.path.basename(o.list)]])[:120]
 
 def holds(c):
     """is the condition of a //@ line true here: a 32-bit ARM with the compilers, without FTL, SIMD and much memory?"""
@@ -110,21 +113,36 @@ def jobs():
         files = [f for f in files if re.search(o.match, f)][o.offset::o.every]
     return [(f, m) for f in files for m in o.mode.split(',')] * o.repeat
 
-if __name__ == '__main__':
-    J = jobs(); t0 = time.time(); log = f'{B}/log/t-{o.name}'; n = {'ok': 0, 'FAIL': 0, 'TIMEOUT': 0, 'left': 0}; had = set()
-    if o.fresh:
+def known():
+    """what known-failures.txt lists: a test, and a mode if it only fails in that one"""
+    lines = (l.split('#')[0].split() for l in open(H + '/known-failures.txt')); return {(w[0], m) for w in lines if w for m in w[1:] or MODES}
+
+def main():
+    J = jobs(); t0 = time.time(); log = f'{B}/log/t-{o.name}'; n = {'ok': 0, 'FAIL': 0, 'TIMEOUT': 0, 'left': 0}; had = set(); failed = set()
+    try: r = subprocess.run([o.jsc, '-e', 'print(6 * 7)'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=o.timeout).stdout.decode(errors='replace')
+    except (OSError, subprocess.TimeoutExpired) as e: r = str(e)
+    gone = [f for f, _ in J if not os.path.exists(f)]
+    if r.strip() != '42': print(f"can't test: {o.jsc} doesn't run: {r.strip()[-300:] or 'is it built?'}"); return 2
+    if gone or not J: print("can't test: no such tests", *gone[:1]); return 2
+    if not o.go_on:
         for f in ('.txt', '.err'): open(log + f, 'w').close()
     elif os.path.exists(log + '.txt'):
         for l in open(log + '.txt'):
             w = l.split()
-            if w and w[0] in n: n[w[0]] += 1; had.add((w[1], w[2]))
-    with open(log + '.txt', 'a') as L, open(log + '.err', 'a') as E, cf.ThreadPoolExecutor(o.j) as X:
+            if w and w[0] in n:
+                n[w[0]] += 1; had.add((w[1], w[2]))
+                if w[0] in ('FAIL', 'TIMEOUT'): failed.add((w[1], w[2]))
+    with open(log + '.txt', 'a') as out_, open(log + '.err', 'a') as err, cf.ThreadPoolExecutor(o.j) as X:
         for (path, mode), r in zip(J, X.map(lambda j: 'had' if (os.path.relpath(j[0], T), j[1]) in had else run(j), J)):
             f = os.path.relpath(path, T)
             if r == 'had': continue
-            if r is None: n['left'] += 1; L.write(f'left {f} {mode}\n'); L.flush(); continue
+            if r is None: n['left'] += 1; out_.write(f'left {f} {mode}\n'); out_.flush(); continue
             path, mode, code, sec, out, args, ok = r; w = 'ok' if ok else 'TIMEOUT' if code == 'TIMEOUT' else 'FAIL'; n[w] += 1
-            L.write(f'{w} {f} {mode} {code} {sec:.1f}\n'); L.flush()
-            if not ok: E.write(f"=== {f} {mode} {code}\n{' '.join(args)}\n{out[-1500:]}\n"); E.flush()
-        s = f"{n['ok']} ok, {n['FAIL'] + n['TIMEOUT']} failed, {n['left']} left out, {time.time()-t0:.0f} s"; L.write(f'# {s}\n')
-    print(f'{o.name}: {s}')
+            out_.write(f'{w} {f} {mode} {code} {sec:.1f}\n'); out_.flush()
+            if not ok: failed.add((f, mode)); err.write(f"=== {f} {mode} {code}\n{' '.join(args)}\n{out[-1500:]}\n"); err.flush()
+        new = sorted(failed - known())
+        s = f"{n['ok']} ok, {n['FAIL'] + n['TIMEOUT']} failed, {len(new)} of them new, {n['left']} left out, {time.time()-t0:.0f} s"; out_.write(f'# {s}\n')
+    for f, mode in new: print('FAIL', f, mode)
+    print(f'{o.name}: {s}'); return 1 if new else 0 if n['ok'] + n['FAIL'] + n['TIMEOUT'] else 2
+
+if __name__ == '__main__': sys.exit(main())

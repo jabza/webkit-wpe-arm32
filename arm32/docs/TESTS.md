@@ -9,11 +9,13 @@ What's needed: Ubuntu or Debian with `clang-18 lld-18 cmake ninja-build ruby pyt
     arm32/test/make-sysroot.sh                      # ICU for ARM, fetched, not installed
     arm32/test/build.sh                             # the jsc shell
     arm32/test/no-c-loop.sh jsc arm32/test/jsc.sh   # is it compiled code?
-    arm32/test/tests.py stress                      # JavaScript. Stopped and started again, it goes on where it was
+    arm32/test/tests.py stress                      # JavaScript. Takes hours; --every 50 takes a sample
     arm32/test/tests.py wasm                        # WebAssembly
     arm32/test/random.sh 1 200                      # random programs, compilers against interpreter
     arm32/test/jsc.sh arm32/test/wasmops.js         # every numeric instruction of WebAssembly
     arm32/test/jsc.sh arm32/test/wasm-random.js -- 1 300    # random WebAssembly, to compare with `node arm32/test/wasm-random.js 1 300`
+
+`tests.py` begins anew at every start; `--continue` goes on where it was stopped. It ends with an error if a test fails that isn't in [known-failures.txt](../test/known-failures.txt). Tests out of `LayoutTests` have to be fetched first; [fetch.sh](../fetch.sh) shows how.
 
 To count instructions, build the small plugin first. Speed also needs WebKit's benchmarks, which this repository leaves out:
 
@@ -62,26 +64,11 @@ The engine as on `main` on 1 January 2027, `clang-18 -O2` for a Cortex-A7. "Eage
 
 What is left out, WebKit's own notes in the files leave out: too much memory, SIMD, 64-bit only. Not run either: SIMD's folder `simd-spec-tests`, the tests of WebAssembly's debugger, and the Web Platform Tests out of `LayoutTests`.
 
-What fails, and why. None of it is a wrong result of a compiler:
-
-| | Test | Why |
-|---|---|---|
-| `stress` | `async-iterator-open-next-loljit.js` | Asks for LOLJIT, a compiler that only 64-bit has. 2.52 ends the same way |
-| | `finalization-registry-dead-token-key-is-pruned.js` | Wants an object to be gone at once. An old pointer on the stack keeps it a little longer |
-| | `for-of-const-closure-captured-tier-up.js`, eager only | See below |
-| `wasm` | 12 files `jspi-…` | JSPI, which only 64-bit has |
-| | `extended-const`, `struct-new-default-v128`, 4 files `ipint-test-simd…`, `inline-wasm-simd-into-non-simd`, `ipint-multimem-oob`, `simd-multimemory` | SIMD, which 32-bit doesn't have |
-| | `omg-cross-instance-indirect-call-bounds-checking-size`, `tail-call-unused-pins`, `memory-toResizableBuffer` | Want more address space than 32 bits have. 2.52 the same |
-| | `retired-bbq-caller-direct-call-repatch` | Waits for OMG, which 32-bit doesn't have |
-| | `wide-arithmetic`, `wide-arithmetic-const-inputs` | Instructions that only 64-bit has |
-| | `exceptions`, `exceptions-externref`, `exceptions-rethrow`, `exceptions-utils`, `bbq-osr-with-exceptions`, `ipint-test-gc-starter`, `block-signature-create-adhoc-type-definition` | Fail on a 64-bit WebKit too, or need a program of their own |
+What fails, and why, stands test by test in [known-failures.txt](../test/known-failures.txt). None of it is a wrong result of a compiler: the WebAssembly tests want JSPI (12), SIMD (9), more address space (3) or other things only 64-bit has (3), or fail on a 64-bit WebKit too (7).
 
 `sampling-profiler-display-name.js` passes, but ended the process 5 times out of 200: the profiler behind the Web Inspector follows a register that C++ uses for something else on 32-bit. 2.52 has the same code.
 
-**Two things that were open:**
-
-- The regular expressions' compiler was off because it and the interpreter gave different answers. The compiler was right. The interpreter was wrong, on 64-bit too, and is mended.
-- `stress/for-of-const-closure-captured-tier-up.js` fails with the eager options because the DFG compiles a function 3 times and the test allows 2. A 64-bit WebKit with the same options does the same. The test is meant for its own options, and passes with them.
+**What was open:** the regular expressions' compiler was off because it and the interpreter gave different answers. The compiler was right. The interpreter was wrong, on 64-bit too, and is mended.
 
 **What WebAssembly still got wrong.** 2.52's own 32-bit compiler, and so ours at first, kept 64-bit values right only while registers were free. `i64.rem_u` by a constant could divide by 0, which ends the process; 128-bit multiplication, which `long double` needs, was wrong two times out of three. WebKit's tests hardly see it. `arm32/test/wasm-random.js` makes random programs, with 64-bit values, calls, several results, exceptions, structs, arrays and atomics: of 300, 2.52 gets 55 wrong, and node, a 64-bit WebKit and this one agree on all.
 
