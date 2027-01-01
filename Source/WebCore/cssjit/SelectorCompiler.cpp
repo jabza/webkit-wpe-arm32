@@ -4013,7 +4013,14 @@ void SelectorCodeGenerator::generateElementMatchesHeading(Assembler::JumpList& f
     m_assembler.load8(Assembler::Address(elementAddressRegister, HTMLHeadingElement::effectiveHeadingOffsetMemoryOffset()), offset);
     m_assembler.add32(offset, nodeName);
     m_assembler.add32(Assembler::TrustedImm32(1), nodeName);
+#if CPU(ARM_THUMB2)
+    // The assembler for ARMv7 has no conditional move of a number.
+    auto isAtMost9 = m_assembler.branch32(Assembler::BelowOrEqual, nodeName, Assembler::TrustedImm32(9));
+    m_assembler.move(Assembler::TrustedImm32(9), nodeName);
+    isAtMost9.link(&m_assembler);
+#else
     m_assembler.moveConditionally32(Assembler::Above, nodeName, Assembler::TrustedImm32(9), Assembler::TrustedImm32(9), nodeName, nodeName);
+#endif
 
     uint16_t levelMask = 0;
     for (int level : *integerList) {
