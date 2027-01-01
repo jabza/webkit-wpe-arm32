@@ -23,6 +23,16 @@ This needs the history, so clone with `--filter=blob:none` instead of `--depth 1
 | `/\u212a/i` no longer finds a `k`. This one is wrong on 64-bit as well | "Yarr's interpreter: a letter without twins matches only itself" |
 | 52 million instructions less at every start | "Make the list of all time zones when it's first needed" |
 
+### Building JSCOnly
+
+ARM builds can pass `-DUSE_CAPSTONE=OFF` to omit the optional disassembler.
+This also works with CMake 4, which rejects the bundled Capstone project's old
+CMP0048 setting. A source distribution missing Capstone skips it automatically.
+The default for a complete checkout is unchanged. The ARM JITs remain enabled.
+Run `arm32/test/jsc-without-capstone.sh BUILD_DIR -DCMAKE_TOOLCHAIN_FILE=...`
+to check the generated header. Tested by cross-configuring for Cortex-A7 with
+Buildroot GCC 16 and CMake 4.2.3, without running code on a device.
+
 ## The browser around it
 
 | What | From |
