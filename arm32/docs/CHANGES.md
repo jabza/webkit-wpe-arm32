@@ -40,17 +40,19 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 
 ## The browser around it
 
-| What | From |
-|---|---|
-| CSS selectors are compiled on 32-bit ARM too | robin-webos, and us |
-| Scrolling by script doesn't lay out every sticky box | WebKit's pull request 82406 |
-| Memory isn't tidied up at every look, and a page isn't ended because of one short peak | robin-webos |
-| No download buffer for video when the disk cache for media is off | robin-webos |
-| WebCodecs no longer crashes on 32-bit | robin-webos |
-| OpenGL starts only when the settings want it | Us |
-| The accessibility bus can be left out (`USE_ATSPI=OFF`) | Us |
-| A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | Us |
-| Recordings of a microphone aren't empty and have the right length | Us |
+| What | On by itself? | From |
+|---|---|---|
+| CSS selectors are compiled, on chips that can divide: not on a Cortex-A5, A8 or A9 | Yes. `WEBKIT_DISABLE_CSS_JIT=1` in the environment turns it off | robin-webos, and us |
+| Scrolling by script doesn't lay out every sticky box | Yes | WebKit's pull request 82406, which nobody there had reviewed by 31 December 2026 |
+| A page whose memory is looked at every few seconds isn't tidied up at every look, nor ended because of one short peak. See below | Only if the program sets a shorter poll interval than WebKit's 30 seconds | robin-webos |
+| No download buffer for video | `WPE_SHELL_DISABLE_MEDIA_DISK_CACHE=1` in the environment | robin-webos |
+| WebCodecs no longer crashes on 32-bit | Yes | robin-webos |
+| OpenGL starts only when the settings want it | Yes | Us |
+| The accessibility bus can be left out | `-DUSE_ATSPI=OFF` when building. `small.cmake` sets it | Us |
+| A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | `process-swap-on-cross-site-navigation-enabled` set to `FALSE` when it makes its `WebKitWebContext` | Us |
+| Recordings of a microphone aren't empty and have the right length | Yes | Us |
+
+**Memory.** With the usual poll interval of 30 seconds everything is as in WebKit. If a program sets a shorter one (`webkit_memory_pressure_settings_set_poll_interval`), the same tidying up comes at most every 29 seconds. With 5 seconds or less, a page above its kill limit is ended at the third look in a row, or at once when it's an eighth above. The message of the first commit speaks of a browser with 512 MB and a look every second; that was the device it was made for, not this repository's default.
 
 ### Snapdragon 205
 
