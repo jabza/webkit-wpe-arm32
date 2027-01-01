@@ -6,6 +6,18 @@ One engine for all chips. What differs between them is here.
 |---|---|
 | [arm32.cmake](arm32.cmake) | Everybody: the compilers are on, and stay on |
 | [small.cmake](small.cmake) | Devices with little memory. Optional |
+| [msm8905.cmake](msm8905.cmake) | Snapdragon 205, 512 MiB. Experimental, no chip test yet |
+
+## Snapdragon 205
+
+Use `-DPORT=WPE -C arm32/profiles/msm8905.cmake` for the small software-rendered
+profile without GStreamer or browser 3D APIs. The JSCOnly build can load the same
+file with `-DPORT=JSCOnly`. Both include the ARM compiler checks. Combine
+`MSM8905_CPU_FLAGS` with the C, C++ and assembly flags in the cross toolchain.
+The profile leaves existing cache values alone. Use a fresh build directory.
+[msm8905.env](msm8905.env) is optional. It sets an 8 MiB large-VM GC floor and
+enables the regular expression JIT. Test with `cmake -P arm32/test/msm8905.cmake`.
+No claim about Adreno acceleration or memory use on hardware.
 
 ## Processors
 

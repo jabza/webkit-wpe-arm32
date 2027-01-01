@@ -52,6 +52,13 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 | A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | Us |
 | Recordings of a microphone aren't empty and have the right length | Us |
 
+### Snapdragon 205
+
+The optional [MSM8905 profile](../profiles/README.md#snapdragon-205) combines
+the small WPE preset with software rendering options for a 512 MiB target.
+OpenFlip checked the generated ARM WPE configuration with the Buildroot SDK.
+Rendering, memory use and performance on the chip remain untested.
+
 ## Please look here first
 
 We'd like a second pair of eyes on these:
