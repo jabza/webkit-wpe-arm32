@@ -4,4 +4,6 @@
 set -eu
 dir=${1:?usage: compile-dfg32.sh BUILD_DIR}
 grep -Fxq '#define ENABLE_DFG_JIT 1' "$dir/cmakeconfig.h"
-ninja -C "$dir" -j"${JOBS:-2}" Source/JavaScriptCore/CMakeFiles/JavaScriptCore.dir/dfg/DFGSpeculativeJIT32_64.cpp.o
+# GCC builds have it in JavaScriptCore.dir, Clang builds in JavaScriptCoreJIT.dir.
+object=$(ninja -C "$dir" -t targets all | sed -n 's/^\(.*\/DFGSpeculativeJIT32_64\.cpp\.o\): .*/\1/p')
+ninja -C "$dir" -j"${JOBS:-2}" "${object:?not in this build}"
