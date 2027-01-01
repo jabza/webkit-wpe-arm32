@@ -61,27 +61,70 @@ EvacuatedStackSlice::~EvacuatedStackSlice()
 {
     if (!m_vm)
         return;
+    m_vm->evacuatedStackBudgetUsed -= memoryCost() + estimatedOverhead;
     m_vm->evacuatedStackBytes -= memoryCost();
+    if (!m_vm->evacuatedStackBytes)
+        m_vm->nextEvacuatedStackCollection = { };
     m_vm->evacuatedStackBytesReported = std::min(m_vm->evacuatedStackBytesReported, m_vm->evacuatedStackBytes);
 }
 
-void EvacuatedStackSlice::accountIn(VM& vm)
+EvacuatedStackReservation::~EvacuatedStackReservation()
 {
-    ASSERT(!m_vm);
-    m_vm = &vm;
-    vm.evacuatedStackBytes += memoryCost();
+    m_vm.evacuatedStackBudgetUsed -= m_reserved;
 }
 
-bool EvacuatedStackSlice::canEvacuate(VM& vm, size_t stackBytes)
+bool EvacuatedStackReservation::resize(size_t bytes)
 {
+    size_t limit = Options::maxEvacuatedStackUsage();
+    if (bytes > limit) [[unlikely]]
+        return false;
     auto fits = [&] {
-        return vm.evacuatedStackBytes + stackBytes + estimatedOverhead <= Options::maxEvacuatedStackUsage();
+        return m_vm.evacuatedStackBudgetUsed - m_reserved <= limit - bytes;
     };
-    if (fits()) [[likely]]
-        return true;
-    // Nothing tells us when a suspended call becomes garbage. So look for some before refusing a call, each time.
-    vm.heap.collectNow(Sync, CollectionScope::Full);
-    return fits();
+    if (!fits()) [[unlikely]] {
+        // A collection can recover abandoned suspensions, but never active
+        // reservations. Don't collect on every retry while the budget is full.
+        if (!m_vm.evacuatedStackBytes || ApproximateTime::now() < m_vm.nextEvacuatedStackCollection)
+            return false;
+        m_vm.heap.collectNow(Sync, CollectionScope::Full);
+        if (!fits()) {
+            m_vm.nextEvacuatedStackCollection = ApproximateTime::now() + 1_s;
+            return false;
+        }
+    }
+    m_vm.evacuatedStackBudgetUsed = m_vm.evacuatedStackBudgetUsed - m_reserved + bytes;
+    m_reserved = bytes;
+    return true;
+}
+
+bool EvacuatedStackReservation::reserve(size_t stackBytes)
+{
+    constexpr size_t overhead = EvacuatedStackSlice::estimatedOverhead;
+    size_t limit = Options::maxEvacuatedStackUsage();
+    return limit >= overhead && stackBytes <= limit - overhead && resize(stackBytes + overhead);
+}
+
+bool EvacuatedStackReservation::commit(const Vector<std::unique_ptr<EvacuatedStackSlice>>& slices)
+{
+    size_t bytes = 0;
+    size_t limit = Options::maxEvacuatedStackUsage();
+    for (auto& slice : slices) {
+        if (EvacuatedStackSlice::estimatedOverhead > limit - bytes)
+            return false;
+        bytes += EvacuatedStackSlice::estimatedOverhead;
+        if (slice->memoryCost() > limit - bytes)
+            return false;
+        bytes += slice->memoryCost();
+    }
+    if (!resize(bytes))
+        return false;
+    for (auto& slice : slices) {
+        ASSERT(!slice->m_vm);
+        slice->m_vm = &m_vm;
+        m_vm.evacuatedStackBytes += slice->memoryCost();
+    }
+    m_reserved = 0;
+    return true;
 }
 
 // 32-bit ARM can't sign return addresses. These checks take that place: they end the process if a slice was overwritten, mixed up

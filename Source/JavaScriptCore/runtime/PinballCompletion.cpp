@@ -56,8 +56,6 @@ PinballCompletion* PinballCompletion::create(VM& vm, Vector<std::unique_ptr<Evac
     auto* instance = new (NotNull, allocateCell<PinballCompletion>(vm)) PinballCompletion(vm, structure, WTF::move(slices), calleeSaves, resultPromise);
     instance->finishCreation(vm);
 #if USE(JSVALUE32_64)
-    for (auto& slice : instance->m_slices)
-        slice->accountIn(vm);
     // Most calls soon go on and free their stack themselves. Only a growing number of them is news for the collector.
     constexpr size_t worthReporting = 1 * MB;
     if (size_t growth = vm.evacuatedStackBytes - vm.evacuatedStackBytesReported; growth >= worthReporting) {

@@ -61,13 +61,7 @@ public:
 
     // Besides its stack a suspended call costs its PinballCompletion, two handlers, promises and closures.
     static constexpr size_t estimatedOverhead = 1 * KB;
-    size_t memoryCost() const { return size() * sizeof(Register) + estimatedOverhead; }
-
-    // Counts this slice in VM::evacuatedStackBytes until it's destroyed.
-    void accountIn(VM&);
-
-    // Whether this much more stack keeps the VM within Options::maxEvacuatedStackUsage(). May collect garbage.
-    static bool canEvacuate(VM&, size_t stackBytes);
+    size_t memoryCost() const { return Base::allocationSize(size()) + m_frameOffsets.capacity() * sizeof(unsigned); }
 #endif
 
     std::span<Register> slots();
@@ -95,6 +89,7 @@ private:
     EvacuatedStackSlice(std::span<Register> stackSpan, Vector<unsigned>&& frameOffsets, const CallFrame* frameToReturnFromForEntry);
 
 #if USE(JSVALUE32_64)
+    friend class EvacuatedStackReservation;
     void checkFrames();
     unsigned computeSeal();
 #endif
@@ -106,6 +101,29 @@ private:
     unsigned m_seal { 0 };
 #endif
 };
+
+#if USE(JSVALUE32_64)
+// A wrapped import can itself enter promising Wasm before its caller suspends.
+// Keep the caller's place in the budget until its slices take over the charge.
+class EvacuatedStackReservation {
+    WTF_MAKE_NONCOPYABLE(EvacuatedStackReservation);
+    WTF_FORBID_HEAP_ALLOCATION;
+public:
+    explicit EvacuatedStackReservation(VM& vm)
+        : m_vm(vm)
+    {
+    }
+    ~EvacuatedStackReservation();
+
+    bool reserve(size_t stackBytes);
+    bool commit(const Vector<std::unique_ptr<EvacuatedStackSlice>>&);
+
+private:
+    bool resize(size_t);
+    VM& m_vm;
+    size_t m_reserved { 0 };
+};
+#endif
 
 WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
 

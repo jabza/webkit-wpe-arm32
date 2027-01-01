@@ -48,11 +48,20 @@ const wat = `
 const depth = 10;
 let suspended = [];
 let importCalls = 0;
+let reenter = false;
+let nested;
+let fail = false;
 
 const instance = await instantiate(wat, {
     env: {
         wait: new WebAssembly.Suspending(() => {
             ++importCalls;
+            if (fail)
+                throw new Error("import failed");
+            if (reenter) {
+                reenter = false;
+                nested = f(depth);
+            }
             return new Promise((resolve, reject) => suspended.push({ resolve, reject }));
         })
     }
@@ -82,7 +91,7 @@ async function test() {
 
     // As long as they wait there is no room, and Wasm can catch the error.
     for (let i = 0; i < 20; ++i) {
-        assert.eq(f(depth) instanceof Promise, true);
+        await assert.throwsAsync(f(depth), RangeError, "Too many suspended WebAssembly calls");
         assert.eq(await catching(depth), -1);
     }
     assert.eq(importCalls, limit);
@@ -90,8 +99,19 @@ async function test() {
     // One goes on, and there is room for one.
     suspended.shift().resolve(7);
     assert.eq(await results.shift(), 7 + depth);
-    results.push(f(depth));
+    // An exception from the import releases the reservation even before a slice exists.
+    fail = true;
+    await assert.throwsAsync(f(depth), Error, "import failed");
+    fail = false;
     assert.eq(importCalls, limit + 1);
+
+    // The import synchronously re-enters promising Wasm. The last slot already
+    // belongs to the outer call even though that call hasn't suspended yet.
+    reenter = true;
+    results.push(f(depth));
+    assert.eq(importCalls, limit + 2);
+    await assert.throwsAsync(nested, RangeError, "Too many suspended WebAssembly calls");
+    nested = undefined;
 
     // All of them end, one half with an error.
     suspended.forEach(({ resolve, reject }, i) => i % 2 ? resolve(i) : reject(i));
