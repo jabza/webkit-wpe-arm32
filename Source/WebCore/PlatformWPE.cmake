@@ -137,6 +137,8 @@ if (USE_ATSPI)
     list(APPEND WebCore_SOURCES
         ${WebCore_DERIVED_SOURCES_DIR}/AccessibilityAtspiInterfaces.c
     )
+else ()
+    list(APPEND WebCore_SOURCES accessibility/wpe/AccessibilityWithoutBusWPE.cpp)
 endif ()
 
 if (USE_GBM)
