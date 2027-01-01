@@ -30,8 +30,9 @@ let wat = `
         (local.get $x))
     (func (export "results") (param $x i32)
         ${range(count).map(i => `(local $r${i} v128)`).join(" ")}
-        (call $gives (local.get $x))
-        (i32.store offset=${16 * count} (i32.const 0))
+        (local $result i32)
+        (local.set $result (call $gives (local.get $x)))
+        (i32.store offset=${16 * count} (i32.const 0) (local.get $result))
         ${range(count).map(i => `(local.set $r${count - 1 - i})`).join("\n        ")}
         ${range(count).map(i => store(i, `(local.get $r${i})`)).join("\n        ")})
 
@@ -67,7 +68,7 @@ let wat = `
     (func $throws (param $x i32)
         (throw $e ${splat(0)} (local.get $x) ${splat(1)}))
     (func (export "exceptions") (param $x i32)
-        (local $a v128) (local $n i32)
+        (local $a v128) (local $n i32) (local $first v128)
         (local.set $a ${splat(2)})
         (block $out
             (try
@@ -75,7 +76,8 @@ let wat = `
                 (catch $e
                     (local.set $a (i32x4.add (local.get $a)))
                     (local.set $n)
-                    (v128.store offset=16 (i32.const 0) (i32x4.add (local.get $a)))
+                    (local.set $first)
+                    (v128.store offset=16 (i32.const 0) (i32x4.add (local.get $first) (local.get $a)))
                     (i32.store offset=32 (i32.const 0) (local.get $n))
                     (v128.store (i32.const 0) (local.get $a))))))
 
