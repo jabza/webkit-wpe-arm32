@@ -88,4 +88,4 @@ Say in an issue what you're taking, so that two people don't do the same thing.
 
 ## Licence
 
-WebKit's own licences: BSD for most files, LGPL 2.1 or later for the rest. What's in `arm32` is MIT. [LICENSE.md](LICENSE.md) says which is which.
+WebKit's own licences: BSD for most files, LGPL 2 or 2.1 or later for the rest, a few others. What's in `arm32` is MIT. [LICENSE.md](LICENSE.md) says which is which.
