@@ -21,7 +21,7 @@ Look here before you start. Each project writes its own lines and takes them out
 
 | What | Who |
 |---|---|
-| SIMD and JSPI for WebAssembly | OX62 |
+| SIMD and JSPI for WebAssembly (review fixes, ARM testing and integration) | OpenFlip |
 | Drawing on a Mali-400 | OX62 |
 | The H.264 decoder without a copy | OX62 |
 | Adreno 304 rendering with Freedreno, DMA-BUF import and software fallback | OpenFlip |
