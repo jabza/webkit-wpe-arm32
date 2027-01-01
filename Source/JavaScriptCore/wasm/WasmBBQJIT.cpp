@@ -5621,6 +5621,29 @@ void BBQJIT::emitShuffle(Vector<Value, N, OverflowHandler>& srcVector, Vector<Lo
         return;
     }
 
+#if USE(JSVALUE32_64)
+    // The algorithm below also assumes that only one move can wait for a given one, and that none waits for itself. That isn't so
+    // for a pair of registers or of words on the stack, e.g. r1:r0 to r0:r1, or r1:r0 to r3:r2 and r3:r2 to r0:r1: move the halves.
+    bool stackIsWritten = std::any_of(dstVector.begin(), dstVector.end(), [](Location dst) { return dst.isStack(); });
+    for (size_t i = 0, size = srcVector.size(); i < size; ++i) {
+        if (srcVector[i].isConst() || !typeNeedsGPR2(srcVector[i].type()) || srcVector[i].type() == TypeKind::I31ref)
+            continue;
+        Location src = locationOf(srcVector[i]);
+        Location dst = dstVector[i];
+        if (src == dst || !(src.isGPR2() || (src.isStack() && stackIsWritten)) || !(dst.isGPR2() || dst.isStack()))
+            continue;
+        auto half = [](Location pair, bool high) {
+            if (pair.isGPR2())
+                return Location::fromGPR(high ? pair.asGPRhi() : pair.asGPRlo());
+            return Location::fromStack(pair.asStackOffset() + (high ? sizeof(int32_t) : 0));
+        };
+        srcVector[i] = Value::pinned(TypeKind::I32, half(src, false));
+        dstVector[i] = half(dst, false);
+        srcVector.append(Value::pinned(TypeKind::I32, half(src, true)));
+        dstVector.append(half(dst, true));
+    }
+#endif
+
     // For multi-value return, a parallel move might be necessary. This is comparatively complex
     // and slow, so we limit it to this slow path.
     Vector<ShuffleStatus, N, OverflowHandler> statusVector(FillWith { }, srcVector.size(), ShuffleStatus::ToMove);

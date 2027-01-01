@@ -609,9 +609,7 @@ void BBQJIT::emitSanitizeAtomicResult(ExtAtomicOpType op, TypeKind resultType, L
             m_jit.xor32(dest.asGPRhi(), dest.asGPRhi());
             return;
         case Width64:
-            ASSERT(dest.asGPRlo() != source.asGPRhi());
-            m_jit.move(source.asGPRlo(), dest.asGPRlo());
-            m_jit.move(source.asGPRhi(), dest.asGPRhi());
+            emitMoveRegister(TypeKind::I64, source, dest);
             return;
         case Width128:
             RELEASE_ASSERT_NOT_REACHED();
@@ -659,9 +657,7 @@ void BBQJIT::emitSanitizeAtomicOperand(ExtAtomicOpType op, TypeKind operandType,
             m_jit.move(source.asGPRlo(), dest.asGPR());
             return;
         case Width64:
-            ASSERT(dest.asGPRlo() != source.asGPRhi());
-            m_jit.move(source.asGPRlo(), dest.asGPRlo());
-            m_jit.move(source.asGPRhi(), dest.asGPRhi());
+            emitMoveRegister(TypeKind::I64, source, dest);
             return;
         case Width128:
             RELEASE_ASSERT_NOT_REACHED();
@@ -2142,8 +2138,7 @@ void BBQJIT::emitThrowOnNullReference(ExceptionType type, Location ref)
             m_jit.and64(lhsLocation.asGPRhi(), lhsLocation.asGPRlo(), rhsLocation.asGPRhi(), rhsLocation.asGPRlo(), resultLocation.asGPRhi(), resultLocation.asGPRlo());
         ),
         BLOCK(
-            m_jit.move(ImmHelpers::regLocation(lhsLocation, rhsLocation).asGPRhi(), resultLocation.asGPRhi());
-            m_jit.move(ImmHelpers::regLocation(lhsLocation, rhsLocation).asGPRlo(), resultLocation.asGPRlo());
+            emitMoveRegister(TypeKind::I64, ImmHelpers::regLocation(lhsLocation, rhsLocation), resultLocation);
             m_jit.and32(TrustedImm32(static_cast<int32_t>(ImmHelpers::imm(lhs, rhs).asI64() >> 32)), resultLocation.asGPRhi());
             m_jit.and32(TrustedImm32(static_cast<int32_t>(ImmHelpers::imm(lhs, rhs).asI64() & 0xffffffff)), resultLocation.asGPRlo());
         )
@@ -2159,8 +2154,7 @@ void BBQJIT::emitThrowOnNullReference(ExceptionType type, Location ref)
             m_jit.xor64(lhsLocation.asGPRhi(), lhsLocation.asGPRlo(), rhsLocation.asGPRhi(), rhsLocation.asGPRlo(), resultLocation.asGPRhi(), resultLocation.asGPRlo());
         ),
         BLOCK(
-            m_jit.move(ImmHelpers::regLocation(lhsLocation, rhsLocation).asGPRhi(), resultLocation.asGPRhi());
-            m_jit.move(ImmHelpers::regLocation(lhsLocation, rhsLocation).asGPRlo(), resultLocation.asGPRlo());
+            emitMoveRegister(TypeKind::I64, ImmHelpers::regLocation(lhsLocation, rhsLocation), resultLocation);
             m_jit.xor32(TrustedImm32(static_cast<int32_t>(ImmHelpers::imm(lhs, rhs).asI64() >> 32)), resultLocation.asGPRhi());
             m_jit.xor32(TrustedImm32(static_cast<int32_t>(ImmHelpers::imm(lhs, rhs).asI64() & 0xffffffff)), resultLocation.asGPRlo());
         )
@@ -2176,8 +2170,7 @@ void BBQJIT::emitThrowOnNullReference(ExceptionType type, Location ref)
             m_jit.or64(lhsLocation.asGPRhi(), lhsLocation.asGPRlo(), rhsLocation.asGPRhi(), rhsLocation.asGPRlo(), resultLocation.asGPRhi(), resultLocation.asGPRlo());
         ),
         BLOCK(
-            m_jit.move(ImmHelpers::regLocation(lhsLocation, rhsLocation).asGPRhi(), resultLocation.asGPRhi());
-            m_jit.move(ImmHelpers::regLocation(lhsLocation, rhsLocation).asGPRlo(), resultLocation.asGPRlo());
+            emitMoveRegister(TypeKind::I64, ImmHelpers::regLocation(lhsLocation, rhsLocation), resultLocation);
             m_jit.or32(TrustedImm32(static_cast<int32_t>(ImmHelpers::imm(lhs, rhs).asI64() >> 32)), resultLocation.asGPRhi());
             m_jit.or32(TrustedImm32(static_cast<int32_t>(ImmHelpers::imm(lhs, rhs).asI64() & 0xffffffff)), resultLocation.asGPRlo());
         )
@@ -3441,7 +3434,10 @@ void BBQJIT::emitMoveRegister(TypeKind type, Location src, Location dst)
     case TypeKind::Nofuncref:
     case TypeKind::Noexternref:
         if (dst.asGPRlo() == src.asGPRhi()) {
-            ASSERT(dst.asGPRhi() != src.asGPRlo());
+            if (dst.asGPRhi() == src.asGPRlo()) {
+                m_jit.swap(dst.asGPRhi(), dst.asGPRlo());
+                break;
+            }
             m_jit.move(src.asGPRhi(), dst.asGPRhi());
             m_jit.move(src.asGPRlo(), dst.asGPRlo());
             break;

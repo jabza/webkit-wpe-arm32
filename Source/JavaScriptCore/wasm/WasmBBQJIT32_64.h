@@ -205,8 +205,9 @@ void BBQJIT::emitModOrDiv(Value& lhs, Location lhsLocation, Value& rhs, Location
         }
     }
 
-    auto lhsArg = Value::pinned(argType, lhsLocation);
-    auto rhsArg = Value::pinned(argType, rhsLocation);
+    // A constant goes as itself, not as the scratch registers it's in: the arguments may need those to get past each other.
+    auto lhsArg = lhs.isConst() ? lhs : Value::pinned(argType, lhsLocation);
+    auto rhsArg = rhs.isConst() ? rhs : Value::pinned(argType, rhsLocation);
     consume(result);
     emitCCall(modOrDiv, std::array { lhsArg, rhsArg }, result);
 }
