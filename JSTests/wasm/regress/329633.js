@@ -20,4 +20,4 @@ const b = new WebAssembly.Instance(new WebAssembly.Module(B), { a: a.exports });
 // This should not raise.
 const res = await WebAssembly.promising(b.exports.g)();
 if (res !== 46)
-    throw new Error("expected 46, got ${result}");
+    throw new Error(`expected 46, got ${res}`);
