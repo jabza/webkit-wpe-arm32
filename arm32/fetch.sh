@@ -1,5 +1,5 @@
 #!/bin/bash
-# fetch.sh PATH ...: brings folders of WebKit's own tree that this repository leaves out (left-out.txt), in the same state as
+# fetch.sh PATH ...: brings folders of WebKit's own tree that this repository leaves out, in the same state as
 # `upstream`, into $WORK/more (default: arm32/work/more). Only what is asked for is downloaded.
 #   arm32/fetch.sh PerformanceTests/JetStream2 PerformanceTests/SunSpider                # for test/speed.py
 #   arm32/fetch.sh LayoutTests/fast/regex LayoutTests/js/script-tests LayoutTests/resources    # for test/tests.py

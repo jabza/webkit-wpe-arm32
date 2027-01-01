@@ -1,5 +1,7 @@
 # Working together
 
+This is for WPE WebKit on 32-bit ARM. Changes for WebKitGTK, Safari, Windows or 64-bit belong in [WebKit itself](https://github.com/WebKit/WebKit).
+
 Send a pull request to `main`, or open an issue to say what you're working on, so that two people don't do the same thing.
 
 ## Changes
@@ -25,9 +27,9 @@ A change to an existing file has that file's licence. A new file inside the engi
 
 If the hole is in WebKit itself, tell security@webkit.org first, and don't open an issue here.
 
-## A new version of WebKit
+## A new version of WPE WebKit
 
-    arm32/upstream.sh COMMIT 2.54.7     # puts WebKit's state onto `upstream`
+    arm32/upstream.sh COMMIT 2.54.7     # puts WPE's state onto `upstream`
     git merge --no-commit upstream      # on main
     git add arm32/UPSTREAM && git commit
     arm32/test/build.sh && arm32/test/no-c-loop.sh jsc arm32/test/jsc.sh

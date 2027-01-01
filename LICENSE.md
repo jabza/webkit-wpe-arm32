@@ -1,6 +1,6 @@
 # Licences
 
-This repository holds WebKit's source with changes, so there isn't one licence for all of it.
+This repository holds WPE WebKit's source with changes, so there isn't one licence for all of it.
 
 | What | Licence |
 |---|---|

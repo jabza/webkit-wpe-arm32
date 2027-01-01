@@ -1,9 +1,9 @@
 #!/bin/bash
-# upstream.sh COMMIT VERSION: puts one official state of WebKit onto the branch `upstream`, as one commit without our changes.
+# upstream.sh COMMIT VERSION: puts one official state of WPE WebKit onto the branch `upstream`, as one commit without our changes.
 #   arm32/upstream.sh 5bc83b47b348071004f7a448ad3b07b684ffebe4 2.54.6+4
-# COMMIT is a full commit id of https://github.com/WebKit/WebKit, VERSION what the commit message calls it.
-# The files are WebKit's, unchanged: every folder that is complete has the same git tree id as there. What is left out is in
-# left-out.txt. Nothing is checked out. CONTRIBUTING.md says what comes afterwards.
+# COMMIT is a full commit id of https://github.com/WebKit/WebKit, VERSION what the commit message calls it. The files are
+# WebKit's, unchanged: those an official WPE release has, by WPE's own list, and those also.txt names.
+# Nothing is checked out. CONTRIBUTING.md says what comes afterwards.
 set -euo pipefail
 commit=${1:?the full id of a WebKit commit}; version=${2:?what to call it}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,14 +19,41 @@ w config remote.origin.promisor true
 w config remote.origin.partialclonefilter blob:none
 w fetch -q --depth 1 --no-tags --filter=blob:none origin "$commit"
 w ls-tree -r "$commit" > "$work/all"
-python3 - "$here/left-out.txt" "$work/all" > "$work/kept" <<'P'
+w show "$commit:Tools/wpe/manifest.txt.in" > "$work/manifest"
+python3 - "$work/manifest" "$here/also.txt" "$work/all" > "$work/kept" <<'P'
 import re, sys
-out = [re.compile(l) for l in (l.rstrip('\n') for l in open(sys.argv[1])) if l and not l.startswith('#')]
-n = 0
-for line in open(sys.argv[2]):
-    if any(r.match(line.rstrip('\n').split('\t', 1)[1]) for r in out): n += 1
-    else: sys.stdout.write(line)
-print(n, 'files left out', file=sys.stderr)
+# The same rules as in Tools/Scripts/make-dist: the last one that fits decides, and a folder that is out takes all in it along.
+general, parts = [], []
+for p in (l.split() for l in open(sys.argv[1])):
+    if not p or p[0].startswith('#'): continue
+    if p[0] in ('directory', 'file'): parts.append((p[0], p[1], []))
+    elif p[0] in ('include', 'exclude'): (parts[-1][2] if parts else general).append((p[0] == 'include', re.compile(p[1])))
+    else: sys.exit('WPE\'s list has a new kind of line: ' + ' '.join(p))
+def passes(rules, name):
+    good = True
+    for include, r in rules:
+        if r.search(name): good = include
+    return good
+lines = {l.rstrip('\n').split('\t', 1)[1]: l for l in open(sys.argv[3])}
+kept = set()
+for kind, root, rules in parts:
+    if kind == 'file':
+        if root in lines: kept.add(root)
+        continue
+    seen, depth = {}, root.count('/') + 1
+    for f in lines:
+        if not f.startswith(root + '/'): continue
+        steps = f.split('/')
+        for i in range(depth + 1, len(steps) + 1):
+            name = '/'.join(steps[:i])
+            if name not in seen: seen[name] = passes(general, name) and passes(rules, name)
+            if not seen[name]: break
+        else: kept.add(f)
+release = len(kept)
+also = [re.compile(l.rstrip('\n')) for l in open(sys.argv[2]) if l.strip() and not l.startswith('#')]
+kept |= {f for f in lines if any(r.match(f) for r in also)}
+sys.stdout.writelines(l for f, l in lines.items() if f in kept)
+print(f'{release} files of a WPE release, {len(kept) - release} more, {len(lines) - len(kept)} left out', file=sys.stderr)
 P
 
 # Then only the contents that are kept.
@@ -38,7 +65,7 @@ GIT_INDEX_FILE=$work/index git update-index --index-info < "$work/kept"
 tree=$(GIT_INDEX_FILE=$work/index git write-tree)
 when=$(w log -1 --format=%cI "$commit")
 parent=$(git rev-parse -q --verify refs/heads/upstream || git rev-parse -q --verify refs/remotes/origin/upstream || true)
-new=$(printf 'WPE WebKit %s, unchanged\n\nWebKit/WebKit@%s of %s.\nWhat is left out is listed in arm32/left-out.txt on main.\n' "$version" "$commit" "${when%T*}" |
+new=$(printf 'WPE WebKit %s, unchanged\n\nWebKit/WebKit@%s of %s.\nThe files of an official WPE release, and those arm32/also.txt on main names.\n' "$version" "$commit" "${when%T*}" |
   git commit-tree "$tree" ${parent:+-p "$parent"})
 git update-ref refs/heads/upstream "$new"
 echo "$commit $version" > "$here/UPSTREAM"

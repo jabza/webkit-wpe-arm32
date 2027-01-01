@@ -1,0 +1,16 @@
+# What `upstream` has besides the files of an official WPE release (Tools/wpe/manifest.txt.in), one regular expression a line,
+# matched from the start of a path. So nothing of GTK, Apple's systems, Windows or PlayStation comes along.
+# arm32/fetch.sh PATH brings anything else out of WebKit's own tree.
+
+# JavaScript's and WebAssembly's tests, without benchmarks and the largest folders
+JSTests/(?!(test262|ChakraCore|microbenchmarks|slowMicrobenchmarks|wasm/wast-tests|wasm/debugger)/)
+Tools/Scripts/(run-jsc-stress-tests$|jsc-stress-test-helpers/)
+
+# Shows the machine code that the compilers make
+Source/ThirdParty/capstone/
+
+# The debugger's helpers, and WebKit's own recipes for building WPE for boards
+Tools/(gdb|yocto)/
+
+Introduction\.md$
+\.(clang-format|editorconfig|gitattributes|gitignore)$
