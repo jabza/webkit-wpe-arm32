@@ -851,8 +851,8 @@ void Options::notifyOptionsChanged()
     Options::useWasmRelaxedSIMD() = false;
     Options::useWasmMemory64() = false;
     Options::useWasmWideArithmetic() = false;
-    Options::useJSPI() = false;
 #if !CPU(ARM_THUMB2)
+    Options::useJSPI() = false;
     Options::useBBQJIT() = false;
 #endif
 #endif

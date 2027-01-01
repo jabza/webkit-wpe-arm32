@@ -9,19 +9,6 @@ stress/finalization-registry-dead-token-key-is-pruned.js
 # The DFG compiles a function 3 times and the test allows 2. 64-bit does the same with these options; with its own the test passes
 stress/for-of-const-closure-captured-tier-up.js eager
 
-# JSPI, which only 64-bit has
-wasm/stress/jspi-basic.js
-wasm/stress/jspi-exceptions-from-js.js
-wasm/stress/jspi-exceptions-from-wasm.js
-wasm/stress/jspi-gc-abandoned-suspensions.js
-wasm/stress/jspi-multivalue-return.js
-wasm/stress/jspi-rejection.js
-wasm/stress/jspi-resuspension.js
-wasm/stress/jspi-stack-traces.js
-wasm/stress/jspi-suspend-error.js
-wasm/stress/jspi-suspending-function-not-reachable-from-js.js
-wasm/stress/jspi-suspending-reentry-from-conversion.js
-wasm/stress/jspi-suspending-wrapper-not-callable.js
 
 # Want more address space than 32 bits have. 2.52 the same
 wasm/js-api/memory-toResizableBuffer.js

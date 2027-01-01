@@ -117,3 +117,24 @@ WebKit leaves their compiler off on 32-bit (`useRegExpJIT`). Here it's on. Milli
 | A pattern that's used once | 1.50 | 2.12 |
 
 Over the 17 programs of the speed table that use them, it needs 0.57 times the instructions. `arm32/test/regexp-random.js` found no fault: 100 seeds with 1500 cases each, compared with the interpreter and with V8, and seeds on a 64-bit WebKit too.
+
+## JSPI on ARM32
+
+OpenFlip tested `40a02b1c` with the MSM8905 profile, Buildroot Bootlin GCC
+16.2.0, hard-float Thumb-2 and the JSC shell under QEMU Cortex-A7.
+The fresh run passed all 69 cases with no skips or expected failures.
+
+    arm32/test/tests.py --mode default,eager,nocjit --match 'jspi-|329633' wasm/stress wasm/regress/329633.js
+
+This covers 22 stress files and the cross-instance regression. The budget
+test failed under all three modes with the first cooldown. It passed after
+switching to a checkpoint-based retry. With JSPI disabled the two APIs are
+absent and ordinary synchronous Wasm imports still work. The OpenFlip smoke
+test exercised Baseline, DFG and BBQ. The same 26 scalar Wasm functions
+totalled 7,456 bytes before and after compared with `8f829b9e`. Their sizes
+matched individually. Even two baseline runs had different bytes, so this
+does not establish byte identity.
+
+Still open for WPE and hardware testing are SQLite write/reload, closing a
+page during a wait, pause cost with 100 live suspensions and memory under
+real tab pressure. Emulator timings cannot resolve the 5 ms target.
