@@ -48,8 +48,6 @@ struct PinballHandlerContext final {
 public:
     PinballHandlerContext(JSGlobalObject*, CallFrame*);
 
-    static constexpr size_t NumberOfWasmArgumentRegisters = GPRInfo::numberOfArgumentRegisters + FPRInfo::numberOfArgumentRegisters;
-
 #if ASSERT_ENABLED
     static constexpr size_t expectedMagic = 0xBA11FEED;
     size_t magic { expectedMagic };
@@ -65,9 +63,15 @@ public:
     // Callee saves captured on entry into the handler.
     CPURegister handlerCalleeSaves[NUMBER_OF_CALLEE_SAVES_REGISTERS];
     // A spill buffer for Wasm argument registers to carry their state between slices.
-    // The first element is also used to store the argument to pass into the top WasmToJS frame
+    // The general ones come first, then the floating point ones, which are 8 bytes on every CPU:
+    // see storeAllArgumentRegisters in InPlaceInterpreter.asm.
+    // The beginning is also used to store the argument to pass into the top WasmToJS frame
     // and the return value returned by the bottom JSToWasm frame.
-    CPURegister arguments[NumberOfWasmArgumentRegisters];
+    alignas(double) CPURegister arguments[GPRInfo::numberOfArgumentRegisters + FPRInfo::numberOfArgumentRegisters * (sizeof(double) / sizeof(CPURegister))];
+
+    // A JSValue takes one register on 64-bit, two on 32-bit (payload, tag).
+    JSValue firstArgument() const { EncodedJSValue value; memcpy(&value, arguments, sizeof(value)); return JSValue::decode(value); }
+    void setFirstArgument(JSValue value) { EncodedJSValue encoded = JSValue::encode(value); memcpy(arguments, &encoded, sizeof(encoded)); }
     // The following fields are only used for handling rejections.
     JSCallee* zombieFrameCallee;
     Exception* exception;

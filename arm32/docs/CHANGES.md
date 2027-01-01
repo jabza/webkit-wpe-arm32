@@ -74,3 +74,9 @@ We'd like a second pair of eyes on these:
 ## Thanks
 
 [robin-webos](https://github.com/mihai2mn/robin-webos) brings JavaScript's compilers back on WPE WebKit 2.54.3 for a television, and tested that on the real thing. What we took over keeps its authors' names. Some of it began in [webos-browser-lab](https://github.com/ViieeS/webos-browser-lab).
+
+### WebAssembly JavaScript Promise Integration
+
+ARM Thumb-2 uses WebKit's JSPI preference. `JSC_useJSPI=0` disables it in
+the shell. The 32-bit per-VM budget for suspended stacks defaults to 16 MiB
+(`maxEvacuatedStackUsage`). See [JSPI](JSPI.md) and [tests](TESTS.md#jspi-on-arm32).
