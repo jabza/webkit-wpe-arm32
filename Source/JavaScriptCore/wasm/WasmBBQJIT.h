@@ -2282,6 +2282,11 @@ private:
 
     using ShuffleStatus = CCallHelpers::ShuffleStatus;
 
+#if USE(JSVALUE32_64) && ENABLE(WEBASSEMBLY_SIMD)
+    template<size_t N, typename OverflowHandler>
+    void splitVectorsIfTheyOverlapByHalf(Vector<Value, N, OverflowHandler>& srcVector, Vector<Location, N, OverflowHandler>& dstVector);
+
+#endif
     template<size_t N, typename OverflowHandler>
     void emitShuffleMove(Vector<Value, N, OverflowHandler>& srcVector, Vector<Location, N, OverflowHandler>& dstVector, Vector<ShuffleStatus, N, OverflowHandler>& statusVector, unsigned index);
 

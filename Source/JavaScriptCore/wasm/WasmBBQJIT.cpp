@@ -5648,19 +5648,10 @@ void BBQJIT::emitShuffle(Vector<Value, N, OverflowHandler>& srcVector, Vector<Lo
     // for a pair of registers or of words on the stack, e.g. r1:r0 to r0:r1, or r1:r0 to r3:r2 and r3:r2 to r0:r1: move the halves.
     bool stackIsWritten = std::any_of(dstVector.begin(), dstVector.end(), [](Location dst) { return dst.isStack(); });
     for (size_t i = 0, size = srcVector.size(); i < size; ++i) {
-        if (srcVector[i].isConst())
+        if (srcVector[i].isConst() || !typeNeedsGPR2(srcVector[i].type()) || srcVector[i].type() == TypeKind::I31ref)
             continue;
         Location src = locationOf(srcVector[i]);
         Location dst = dstVector[i];
-        if (srcVector[i].type() == TypeKind::V128 && src.isStack() && dst.isStack() && src != dst) {
-            // Places on the stack are aligned to 8 bytes, so this one can overlap with two others by half, or with its own target.
-            srcVector[i] = Value::pinned(TypeKind::F64, src);
-            srcVector.append(Value::pinned(TypeKind::F64, Location::fromStack(src.asStackOffset() + static_cast<int32_t>(sizeof(double)))));
-            dstVector.append(Location::fromStack(dst.asStackOffset() + static_cast<int32_t>(sizeof(double))));
-            continue;
-        }
-        if (!typeNeedsGPR2(srcVector[i].type()) || srcVector[i].type() == TypeKind::I31ref)
-            continue;
         if (src == dst || !(src.isGPR2() || (src.isStack() && stackIsWritten)) || !(dst.isGPR2() || dst.isStack()))
             continue;
         auto half = [](Location pair, bool high) {
@@ -5673,6 +5664,9 @@ void BBQJIT::emitShuffle(Vector<Value, N, OverflowHandler>& srcVector, Vector<Lo
         srcVector.append(Value::pinned(TypeKind::I32, half(src, true)));
         dstVector.append(half(dst, true));
     }
+#if ENABLE(WEBASSEMBLY_SIMD)
+    splitVectorsIfTheyOverlapByHalf(srcVector, dstVector);
+#endif
 #endif
 
     // For multi-value return, a parallel move might be necessary. This is comparatively complex
