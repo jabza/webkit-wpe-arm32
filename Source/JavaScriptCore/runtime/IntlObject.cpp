@@ -2261,9 +2261,21 @@ TimeZoneID utcTimeZoneIDSlow()
     return utcTimeZoneIDStorage;
 }
 
-void initializeAvailableTimeZones()
+String hostTimeZoneIdentifier(std::span<const char16_t> timeZone)
 {
-    utcTimeZoneID();
+    // The table is made of ICU's canonical time zones without those isValidTimeZoneNameFromICUTimeZone() turns down,
+    // and of every other name for one of them.
+    Vector<char16_t, 32> canonical;
+    UBool isSystemID = false;
+    if (U_SUCCESS(callBufferProducingFunction(ucal_getCanonicalTimeZoneID, timeZone.data(), static_cast<int32_t>(timeZone.size()), canonical, &isSystemID)) && isSystemID) {
+        StringView name(canonical.span());
+        if (name != "Etc/Unknown"_s && isValidTimeZoneNameFromICUTimeZone(name))
+            return toPrimaryIanaTimeZoneIdentifier(timeZone);
+    }
+
+    if (auto id = intlResolveTimeZoneID(toPrimaryIanaTimeZoneIdentifier(timeZone)))
+        return intlTimeZoneIDToString(*id);
+    return "UTC"_s;
 }
 
 // https://tc39.es/ecma402/#sec-availableprimarytimezoneidentifiers

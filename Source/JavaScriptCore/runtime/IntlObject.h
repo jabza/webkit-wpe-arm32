@@ -175,7 +175,10 @@ JS_EXPORT_PRIVATE std::optional<AvailableNamedTimeZone> intlAvailableNamedTimeZo
 JS_EXPORT_PRIVATE String toPrimaryIanaTimeZoneIdentifier(std::span<const char16_t> timeZone);
 JS_EXPORT_PRIVATE String toPrimaryIanaTimeZoneIdentifier(StringView timeZone);
 
-void initializeAvailableTimeZones();
+// The identifier the table of all time zones has for a host's time zone: its primary one, or "UTC" when the table
+// doesn't have it. Building that table means asking ICU for some 600 names, so this looks in it only when ICU alone
+// can't tell.
+String hostTimeZoneIdentifier(std::span<const char16_t> timeZone);
 
 TriState intlBooleanOption(JSGlobalObject*, JSObject* options, PropertyName);
 String intlStringOption(JSGlobalObject*, JSObject* options, PropertyName, std::initializer_list<ASCIILiteral> values, ASCIILiteral notFound, ASCIILiteral fallback);

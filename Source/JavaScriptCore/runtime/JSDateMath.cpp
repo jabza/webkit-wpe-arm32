@@ -99,7 +99,8 @@ class OpaqueICUTimeZone {
     WTF_MAKE_TZONE_ALLOCATED(OpaqueICUTimeZone);
 public:
     std::unique_ptr<UCalendar, ICUDeleter<ucal_close>> m_calendar;
-    TimeZone m_canonicalTimeZone;
+    String m_identifier;
+    std::optional<TimeZone> m_timeZone; // Only Intl and Temporal need its ID, and finding that builds the table of all time zones.
 };
 
 WTF_MAKE_TZONE_ALLOCATED_IMPL(OpaqueICUTimeZone);
@@ -426,7 +427,12 @@ double DateCache::parseDate(JSGlobalObject* globalObject, VM& vm, const String& 
 // https://tc39.es/ecma402/#sec-defaulttimezone
 TimeZone DateCache::defaultTimeZone()
 {
-    return timeZoneCache()->m_canonicalTimeZone;
+    auto& cache = *timeZoneCache();
+    if (!cache.m_timeZone) {
+        auto id = intlResolveTimeZoneID(cache.m_identifier);
+        cache.m_timeZone = id ? TimeZone::fromID(*id) : TimeZone();
+    }
+    return *cache.m_timeZone;
 }
 
 String DateCache::timeZoneDisplayName(bool isDST)
@@ -461,11 +467,11 @@ DateCache::DateCache()
 }
 
 struct CachedHostTimeZone {
-    TimeZone timeZone;
+    Vector<char16_t, 32> identifier;
     uint64_t timeZoneID { 0 };
 };
 
-static TimeZone retrieveTimeZoneInformation()
+static String retrieveHostTimeZoneIdentifier()
 {
     Locker locker { timeZoneCacheLock };
     static NeverDestroyed<CachedHostTimeZone> globalCache;
@@ -479,24 +485,18 @@ static TimeZone retrieveTimeZoneInformation()
     if (isCacheStale) {
         Vector<char16_t, 32> timeZoneID;
         getTimeZoneOverride(timeZoneID);
-        TimeZone canonical;
         UErrorCode status = U_ZERO_ERROR;
         if (timeZoneID.isEmpty()) {
             status = callBufferProducingFunction(ucal_getHostTimeZone, timeZoneID);
             ASSERT_UNUSED(status, U_SUCCESS(status));
         }
-        if (U_SUCCESS(status)) {
-            // Resolve through intlResolveTimeZoneID so the host TZ collapses onto its IANA
-            // primary identifier (e.g. "Asia/Calcutta" -> "Asia/Kolkata") and UTC-equivalent
-            // names map to the UTC TimeZoneID.
-            String primary = toPrimaryIanaTimeZoneIdentifier(timeZoneID.span());
-            if (auto id = intlResolveTimeZoneID(primary))
-                canonical = TimeZone::fromID(id.value());
-        }
-
-        globalCache.get() = CachedHostTimeZone { canonical, currentID };
+        // The host TZ collapses onto its IANA primary identifier (e.g. "Asia/Calcutta" -> "Asia/Kolkata")
+        // and UTC-equivalent names onto "UTC".
+        String identifier = U_SUCCESS(status) ? hostTimeZoneIdentifier(timeZoneID.span()) : String { "UTC"_s };
+        auto upconverted = StringView(identifier).upconvertedCharacters();
+        globalCache.get() = CachedHostTimeZone { Vector<char16_t, 32>(upconverted.span()), currentID };
     }
-    return globalCache->timeZone;
+    return String(globalCache->identifier.span());
 }
 
 DateCache::~DateCache() = default;
@@ -524,12 +524,10 @@ LocalTimeOffset DateCache::localTimeOffset(int64_t millisecondsFromEpoch, TimeTy
 void DateCache::timeZoneCacheSlow()
 {
     ASSERT(!m_timeZoneCache);
-    TimeZone canonical = retrieveTimeZoneInformation();
-    String timeZoneForICU = canonical.toICUString();
-    StringView timeZoneView(timeZoneForICU);
-    auto upconverted = timeZoneView.upconvertedCharacters();
     auto* cache = new OpaqueICUTimeZone;
-    cache->m_canonicalTimeZone = canonical;
+    cache->m_identifier = retrieveHostTimeZoneIdentifier();
+    StringView timeZoneView(cache->m_identifier);
+    auto upconverted = timeZoneView.upconvertedCharacters();
     UErrorCode status = U_ZERO_ERROR;
     cache->m_calendar = std::unique_ptr<UCalendar, ICUDeleter<ucal_close>>(ucal_open(upconverted, timeZoneView.length(), "", UCAL_DEFAULT, &status));
     ASSERT_UNUSED(status, U_SUCCESS(status));
