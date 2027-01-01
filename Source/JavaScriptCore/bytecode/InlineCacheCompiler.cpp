@@ -2061,7 +2061,22 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
 
         m_failAndIgnore.append(jit.branchIfNotInt32(valueRegs));
 
+#if USE(JSVALUE64)
         auto allocator = makeDefaultScratchAllocator(scratchGPR);
+#else
+        // For array["length"] = n the name and the array profile are in registers too, and then too few are left. Nothing
+        // below needs those: they aren't locked but count as used, so that they can be borrowed and put back.
+        auto usedRegisters = m_propertyCache.usedRegisters().toRegisterSet();
+        for (GPRReg reg : { m_propertyCache.m_extraGPR, m_propertyCache.m_extraTagGPR, m_propertyCache.m_arrayProfileGPR }) {
+            if (reg != InvalidGPRReg)
+                usedRegisters.add(reg, IgnoreVectors);
+        }
+        ScratchRegisterAllocator allocator(usedRegisters);
+        allocator.lock(m_propertyCache.baseRegs());
+        allocator.lock(valueRegs);
+        allocator.lock(m_propertyCache.m_propertyCacheGPR);
+        allocator.lock(scratchGPR);
+#endif
         GPRReg scratch2GPR = allocator.allocateScratchGPR();
         GPRReg scratch3GPR = allocator.allocateScratchGPR();
 #if USE(JSVALUE32_64)
