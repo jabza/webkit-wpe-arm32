@@ -6,6 +6,9 @@
 JSTests/(?!(test262|ChakraCore|microbenchmarks|slowMicrobenchmarks|wasm/wast-tests|wasm/debugger)/)
 Tools/Scripts/(run-jsc-stress-tests$|jsc-stress-test-helpers/)
 
+# Building only the JavaScript engine needs the first, and packing a release the second
+Tools/Scripts/(hmaptool|make-dist)$
+
 # Shows the machine code that the compilers make
 Source/ThirdParty/capstone/
 

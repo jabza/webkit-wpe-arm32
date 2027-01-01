@@ -2,7 +2,14 @@
 
 This is for WPE WebKit on 32-bit ARM. Changes for WebKitGTK, Safari, Windows or 64-bit belong in [WebKit itself](https://github.com/WebKit/WebKit).
 
-Send a pull request to `main`, or open an issue to say what you're working on, so that two people don't do the same thing.
+Open an issue to say what you're working on, so that two people don't do the same thing. Then send a pull request to `main`.
+
+**If you can write here yourself:**
+
+- A small change that's tested may go straight to `main`. Pull first, and put your commits on top.
+- Anything larger, or not finished, goes on a branch of its own, such as `simd` or `adreno-300`.
+- Never force-push `main` or `upstream`. Others build on them.
+- `main` always builds. If you broke it, mend it or take your change back first.
 
 ## Changes
 
