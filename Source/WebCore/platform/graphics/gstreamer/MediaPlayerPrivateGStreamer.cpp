@@ -2828,7 +2828,7 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
     if (startsWith(name.span(), "urisourcebin"_s) && !m_isLegacyPlaybin && m_preload == MediaPlayer::Preload::Auto) {
         if (isBlob)
             g_object_set(element, "ring-buffer-max-size", static_cast<guint64>(2 * MB), nullptr);
-        else if (!isMediaSource() && !isMediaStreamPlayer())
+        else if (!isMediaSource() && !isMediaStreamPlayer() && !isMediaDiskCacheDisabled())
             g_object_set(element, "download", TRUE, nullptr);
     }
 
