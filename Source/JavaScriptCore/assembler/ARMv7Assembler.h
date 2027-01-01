@@ -33,6 +33,7 @@
 #include <JavaScriptCore/AssemblerBuffer.h>
 #include <JavaScriptCore/AssemblerCommon.h>
 #include <JavaScriptCore/RegisterInfo.h>
+#include <JavaScriptCore/SIMDInfo.h>
 #include <limits.h>
 #include <wtf/Assertions.h>
 #include <wtf/Vector.h>
@@ -2444,6 +2445,164 @@ public:
         m_formatter.vfpOp(OP_VCVTSD_T1, OP_VCVTSD_T1b, true, VFPOperand(23), rd, rm);
     }
 
+#if CPU(ARM_NEON)
+    // Advanced SIMD (NEON), encodings T1 and T2 of the ARM Architecture Reference Manual, ARMv7-A edition, A7.4 to A7.8.
+    //
+    // V is a vector of 64 bits (FPDoubleRegisterID) or of 128 bits (FPQuadRegisterID, where q<n> is d<2n> and d<2n + 1>).
+    // The lane stands for the size of the elements alone: SIMDLane::i32x4 with d registers means two elements of 32 bits.
+    // Only VMOV between d registers and the VFP's own instructions belong into an IT block. The architecture lets the others
+    // be conditional in Thumb but strongly recommends not to.
+
+    template<typename V> void vadd_i(SIMDLane lane, V rd, V rn, V rm) { neonThreeSame(0xef00, 0x0800, lane, rd, rn, rm); }
+    template<typename V> void vsub_i(SIMDLane lane, V rd, V rn, V rm) { neonThreeSame(0xff00, 0x0800, lane, rd, rn, rm); }
+    template<typename V> void vmul_i(SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00, 0x0910, lane, rd, rn, rm); }
+    template<typename V> void vqadd(SIMDSignMode sign, SIMDLane lane, V rd, V rn, V rm) { neonThreeSame(0xef00 | neonU(sign), 0x0010, lane, rd, rn, rm); }
+    template<typename V> void vqsub(SIMDSignMode sign, SIMDLane lane, V rd, V rn, V rm) { neonThreeSame(0xef00 | neonU(sign), 0x0210, lane, rd, rn, rm); }
+    template<typename V> void vrhadd(SIMDSignMode sign, SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00 | neonU(sign), 0x0100, lane, rd, rn, rm); }
+    template<typename V> void vmax_i(SIMDSignMode sign, SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00 | neonU(sign), 0x0600, lane, rd, rn, rm); }
+    template<typename V> void vmin_i(SIMDSignMode sign, SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00 | neonU(sign), 0x0610, lane, rd, rn, rm); }
+    template<typename V> void vceq_i(SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xff00, 0x0810, lane, rd, rn, rm); }
+    template<typename V> void vcgt_i(SIMDSignMode sign, SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00 | neonU(sign), 0x0300, lane, rd, rn, rm); }
+    template<typename V> void vcge_i(SIMDSignMode sign, SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00 | neonU(sign), 0x0310, lane, rd, rn, rm); }
+    template<typename V> void vqrdmulh(SIMDLane lane, V rd, V rn, V rm) { ASSERT(elementByteSize(lane) == 2 || elementByteSize(lane) == 4); neonThreeSame(0xff00, 0x0b00, lane, rd, rn, rm); }
+
+    // Shifts each element by the signed number in the lowest byte of its counterpart: to the left, or to the right if that is negative.
+    template<typename V> void vshl(SIMDSignMode sign, SIMDLane lane, V rd, V rm, V shift) { neonThreeSame(0xef00 | neonU(sign), 0x0400, lane, rd, shift, rm); }
+
+    void vpadd_i(SIMDLane lane, FPDoubleRegisterID rd, FPDoubleRegisterID rn, FPDoubleRegisterID rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00, 0x0b10, lane, rd, rn, rm); }
+    void vpmax_i(SIMDSignMode sign, SIMDLane lane, FPDoubleRegisterID rd, FPDoubleRegisterID rn, FPDoubleRegisterID rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00 | neonU(sign), 0x0a00, lane, rd, rn, rm); }
+    void vpmin_i(SIMDSignMode sign, SIMDLane lane, FPDoubleRegisterID rd, FPDoubleRegisterID rn, FPDoubleRegisterID rm) { ASSERT(elementByteSize(lane) < 8); neonThreeSame(0xef00 | neonU(sign), 0x0a10, lane, rd, rn, rm); }
+
+    void vand(FPQuadRegisterID rd, FPQuadRegisterID rn, FPQuadRegisterID rm) { neonThree(0xef00, 0x0110, rd, rn, rm); }
+    template<typename V> void vbic(V rd, V rn, V rm) { neonThree(0xef10, 0x0110, rd, rn, rm); }
+    void vorr(FPQuadRegisterID rd, FPQuadRegisterID rn, FPQuadRegisterID rm) { neonThree(0xef20, 0x0110, rd, rn, rm); }
+    template<typename V> void vorn(V rd, V rn, V rm) { neonThree(0xef30, 0x0110, rd, rn, rm); }
+    template<typename V> void veor(V rd, V rn, V rm) { neonThree(0xff00, 0x0110, rd, rn, rm); }
+    template<typename V> void vbsl(V rd, V rn, V rm) { neonThree(0xff10, 0x0110, rd, rn, rm); } // rd = rd ? rn : rm, bit by bit.
+    template<typename V> void vbit(V rd, V rn, V rm) { neonThree(0xff20, 0x0110, rd, rn, rm); } // rd = rm ? rn : rd.
+    template<typename V> void vbif(V rd, V rn, V rm) { neonThree(0xff30, 0x0110, rd, rn, rm); } // rd = rm ? rd : rn.
+    void vmov(FPQuadRegisterID rd, FPQuadRegisterID rm) { vorr(rd, rm, rm); }
+
+    // All of these take subnormal numbers as zero, whatever the FPSCR says.
+    template<typename V> void vadd_f32(V rd, V rn, V rm) { neonThree(0xef00, 0x0d00, rd, rn, rm); }
+    template<typename V> void vsub_f32(V rd, V rn, V rm) { neonThree(0xef20, 0x0d00, rd, rn, rm); }
+    template<typename V> void vmul_f32(V rd, V rn, V rm) { neonThree(0xff00, 0x0d10, rd, rn, rm); }
+    template<typename V> void vmax_f32(V rd, V rn, V rm) { neonThree(0xef00, 0x0f00, rd, rn, rm); }
+    template<typename V> void vmin_f32(V rd, V rn, V rm) { neonThree(0xef20, 0x0f00, rd, rn, rm); }
+    template<typename V> void vceq_f32(V rd, V rn, V rm) { neonThree(0xef00, 0x0e00, rd, rn, rm); }
+    template<typename V> void vcge_f32(V rd, V rn, V rm) { neonThree(0xff00, 0x0e00, rd, rn, rm); }
+    template<typename V> void vcgt_f32(V rd, V rn, V rm) { neonThree(0xff20, 0x0e00, rd, rn, rm); }
+    template<typename V> void vacgt_f32(V rd, V rn, V rm) { neonThree(0xff20, 0x0e10, rd, rn, rm); }
+
+    // The lane is the narrow one.
+    void vmull(SIMDSignMode sign, SIMDLane lane, FPQuadRegisterID rd, FPDoubleRegisterID rn, FPDoubleRegisterID rm) { ASSERT(elementByteSize(lane) < 8); m_formatter.neonOp(0xef80 | neonU(sign) | neonSize(lane) << 4, 0x0c00, neonNumber(rd), rn, rm); }
+    void vmlal(SIMDSignMode sign, SIMDLane lane, FPQuadRegisterID rd, FPDoubleRegisterID rn, FPDoubleRegisterID rm) { ASSERT(elementByteSize(lane) < 8); m_formatter.neonOp(0xef80 | neonU(sign) | neonSize(lane) << 4, 0x0800, neonNumber(rd), rn, rm); }
+    void vmovl(SIMDSignMode sign, SIMDLane lane, FPQuadRegisterID rd, FPDoubleRegisterID rm) { ASSERT(elementByteSize(lane) < 8); m_formatter.neonOp(0xef80 | neonU(sign) | 8 << neonSize(lane), 0x0a10, neonNumber(rd), 0, rm); }
+    void vmovn(SIMDLane lane, FPDoubleRegisterID rd, FPQuadRegisterID rm) { neonTwo(0xffb2, 0x0200, lane, rd, rm); }
+    void vqmovn(SIMDSignMode sign, SIMDLane lane, FPDoubleRegisterID rd, FPQuadRegisterID rm) { neonTwo(0xffb2, sign == SIMDSignMode::Unsigned ? 0x02c0 : 0x0280, lane, rd, rm); }
+    void vqmovun(SIMDLane lane, FPDoubleRegisterID rd, FPQuadRegisterID rm) { neonTwo(0xffb2, 0x0240, lane, rd, rm); }
+    void vshrn(SIMDLane lane, FPDoubleRegisterID rd, FPQuadRegisterID rm, unsigned shift)
+    {
+        unsigned bits = elementByteSize(lane) * CHAR_BIT;
+        ASSERT(bits < 64 && shift && shift <= bits);
+        m_formatter.neonOp(0xef80 | (2 * bits - shift), 0x0810, rd, 0, neonNumber(rm));
+    }
+
+    template<typename V> void vshl(SIMDLane lane, V rd, V rm, unsigned shift) { neonShiftLeft(0xef80, 0x0510, lane, rd, rm, shift); }
+    template<typename V> void vsli(SIMDLane lane, V rd, V rm, unsigned shift) { neonShiftLeft(0xff80, 0x0510, lane, rd, rm, shift); }
+    template<typename V> void vshr(SIMDSignMode sign, SIMDLane lane, V rd, V rm, unsigned shift) { neonShiftRight(0xef80 | neonU(sign), 0x0010, lane, rd, rm, shift); }
+    template<typename V> void vsra(SIMDSignMode sign, SIMDLane lane, V rd, V rm, unsigned shift) { neonShiftRight(0xef80 | neonU(sign), 0x0110, lane, rd, rm, shift); }
+    template<typename V> void vsri(SIMDLane lane, V rd, V rm, unsigned shift) { neonShiftRight(0xff80, 0x0410, lane, rd, rm, shift); }
+
+    template<typename V> void vrev64(SIMDLane lane, V rd, V rm) { ASSERT(elementByteSize(lane) < 8); neonTwoSame(0xffb0, 0x0000, lane, rd, rm); }
+    template<typename V> void vrev32(SIMDLane lane, V rd, V rm) { ASSERT(elementByteSize(lane) < 4); neonTwoSame(0xffb0, 0x0080, lane, rd, rm); }
+    template<typename V> void vrev16(SIMDLane lane, V rd, V rm) { ASSERT(elementByteSize(lane) < 2); neonTwoSame(0xffb0, 0x0100, lane, rd, rm); }
+    template<typename V> void vpaddl(SIMDSignMode sign, SIMDLane lane, V rd, V rm) { ASSERT(elementByteSize(lane) < 8); neonTwoSame(0xffb0, sign == SIMDSignMode::Unsigned ? 0x0280 : 0x0200, lane, rd, rm); }
+    template<typename V> void vcnt(V rd, V rm) { neonTwoSame(0xffb0, 0x0500, SIMDLane::i8x16, rd, rm); }
+    template<typename V> void vmvn(V rd, V rm) { neonTwoSame(0xffb0, 0x0580, SIMDLane::i8x16, rd, rm); }
+    template<typename V> void vceqz_i(SIMDLane lane, V rd, V rm) { ASSERT(elementByteSize(lane) < 8); neonTwoSame(0xffb1, 0x0100, lane, rd, rm); }
+    template<typename V> void vabs_i(SIMDLane lane, V rd, V rm) { ASSERT(elementByteSize(lane) < 8); neonTwoSame(0xffb1, 0x0300, lane, rd, rm); }
+    template<typename V> void vneg_i(SIMDLane lane, V rd, V rm) { ASSERT(elementByteSize(lane) < 8); neonTwoSame(0xffb1, 0x0380, lane, rd, rm); }
+    template<typename V> void vabs_f32(V rd, V rm) { neonTwoSame(0xffb1, 0x0700, SIMDLane::i32x4, rd, rm); }
+    template<typename V> void vneg_f32(V rd, V rm) { neonTwoSame(0xffb1, 0x0780, SIMDLane::i32x4, rd, rm); }
+    template<typename V> void vcvt_i32ToF32(SIMDSignMode sign, V rd, V rm) { neonTwoSame(0xffb3, sign == SIMDSignMode::Unsigned ? 0x0680 : 0x0600, SIMDLane::i32x4, rd, rm); }
+    template<typename V> void vcvt_f32ToI32(SIMDSignMode sign, V rd, V rm) { neonTwoSame(0xffb3, sign == SIMDSignMode::Unsigned ? 0x0780 : 0x0700, SIMDLane::i32x4, rd, rm); } // Saturates; NaN becomes 0.
+
+    // These write both of their registers.
+    void vtrn32(FPDoubleRegisterID rd, FPDoubleRegisterID rm) { ASSERT(rd != rm); neonTwoSame(0xffb2, 0x0080, SIMDLane::i32x4, rd, rm); }
+    void vzip(SIMDLane lane, FPDoubleRegisterID rd, FPDoubleRegisterID rm) { ASSERT(rd != rm && elementByteSize(lane) < 4); neonTwoSame(0xffb2, 0x0180, lane, rd, rm); }
+
+    // The 2 * sizeof(V) bytes of rn and rm in a row, from firstByte on.
+    template<typename V> void vext(V rd, V rn, V rm, unsigned firstByte)
+    {
+        ASSERT(firstByte < (neonQ<V> ? 16 : 8));
+        m_formatter.neonOp(0xefb0, neonQ<V> | firstByte << 8, neonNumber(rd), neonNumber(rn), neonNumber(rm));
+    }
+
+    // Looks up each byte of indices in registerCount d registers in a row. Outside of these VTBL gives 0 and VTBX leaves rd's byte.
+    void vtbl(FPDoubleRegisterID rd, FPDoubleRegisterID firstTableRegister, unsigned registerCount, FPDoubleRegisterID indices)
+    {
+        ASSERT(registerCount && registerCount <= 4 && firstTableRegister + registerCount <= 32);
+        m_formatter.neonOp(0xffb0, 0x0800 | (registerCount - 1) << 8, rd, firstTableRegister, indices);
+    }
+    void vtbx(FPDoubleRegisterID rd, FPDoubleRegisterID firstTableRegister, unsigned registerCount, FPDoubleRegisterID indices)
+    {
+        ASSERT(registerCount && registerCount <= 4 && firstTableRegister + registerCount <= 32);
+        m_formatter.neonOp(0xffb0, 0x0840 | (registerCount - 1) << 8, rd, firstTableRegister, indices);
+    }
+
+    template<typename V> void vdup(SIMDLane lane, V rd, FPDoubleRegisterID rm, unsigned element)
+    {
+        ASSERT(element < 8 / elementByteSize(lane) && elementByteSize(lane) < 8);
+        m_formatter.neonOp(0xffb0 | (2 * element + 1) << neonSize(lane), 0x0c00 | neonQ<V>, neonNumber(rd), 0, rm);
+    }
+    template<typename V> void vdup(SIMDLane lane, V rd, RegisterID rt)
+    {
+        ASSERT(!BadReg(rt) && elementByteSize(lane) < 8);
+        constexpr uint16_t sizeBits[] = { 0x40, 0, 0 };
+        constexpr uint16_t sizeBits2[] = { 0, 0x20, 0 };
+        m_formatter.neonCoreOp(0xee80 | sizeBits[neonSize(lane)] | (neonQ<V> ? 0x20 : 0), 0x0b10 | sizeBits2[neonSize(lane)], neonNumber(rd), rt);
+    }
+    void vmovToElement(SIMDLane lane, FPDoubleRegisterID rd, unsigned element, RegisterID rt)
+    {
+        ASSERT(!BadReg(rt));
+        unsigned bits = neonElementBits(lane, element);
+        m_formatter.neonCoreOp(0xee00 | (bits >> 2) << 5, 0x0b10 | (bits & 3) << 5, rd, rt);
+    }
+    void vmovFromElement(SIMDSignMode sign, SIMDLane lane, RegisterID rt, FPDoubleRegisterID rn, unsigned element)
+    {
+        ASSERT(!BadReg(rt));
+        unsigned bits = neonElementBits(lane, element);
+        bool isUnsigned = sign == SIMDSignMode::Unsigned && elementByteSize(lane) < 4;
+        m_formatter.neonCoreOp(0xee10 | isUnsigned << 7 | (bits >> 2) << 5, 0x0b10 | (bits & 3) << 5, rn, rt);
+    }
+
+    // VMOV and VMVN of a constant. What imm8 means depends on cmode and op: A7.4.6, table A7-15.
+    template<typename V> void vmov_imm(V rd, uint8_t cmode, bool op, uint8_t imm8)
+    {
+        ASSERT(cmode < 16);
+        m_formatter.neonOp(0xef80 | (imm8 >> 7) << 12 | ((imm8 >> 4) & 7), cmode << 8 | neonQ<V> | op << 5 | 0x0010 | (imm8 & 15), neonNumber(rd), 0, 0);
+    }
+    template<typename V> void vmov_i32Zero(V rd) { vmov_imm(rd, 0, false, 0); }
+    template<typename V> void vmov_allOnes(V rd) { vmov_imm(rd, 14, false, 0xff); }
+
+    // The VFP's constants: four bits of fraction and an exponent from -3 to 4, so 0x70 is 1.
+    void vmov_f64(FPDoubleRegisterID rd, uint8_t imm8) { m_formatter.vfpOp(OP_VMOV_IMM_T2, OP_VMOV_IMM_T2b, true, VFPOperand(imm8 >> 4), rd, VFPOperand(imm8 & 0xf)); }
+
+    // Memory at any address, aligned or not (VLDR and VSTR want a multiple of 4).
+    void vld1(FPDoubleRegisterID rd, RegisterID rn) { m_formatter.neonMemOp(0xf920, 0x0700, rd, rn); }
+    void vld1(FPQuadRegisterID rd, RegisterID rn) { m_formatter.neonMemOp(0xf920, 0x0a00, neonNumber(rd), rn); }
+    void vst1(FPDoubleRegisterID rd, RegisterID rn) { m_formatter.neonMemOp(0xf900, 0x0700, rd, rn); }
+    void vst1(FPQuadRegisterID rd, RegisterID rn) { m_formatter.neonMemOp(0xf900, 0x0a00, neonNumber(rd), rn); }
+    void vld1_element(SIMDLane lane, FPDoubleRegisterID rd, unsigned element, RegisterID rn) { neonElementMemOp(0xf9a0, lane, rd, element, rn); }
+    void vst1_element(SIMDLane lane, FPDoubleRegisterID rd, unsigned element, RegisterID rn) { neonElementMemOp(0xf980, lane, rd, element, rn); }
+    void vld1_allElements(SIMDLane lane, FPQuadRegisterID rd, RegisterID rn)
+    {
+        ASSERT(elementByteSize(lane) < 8);
+        m_formatter.neonMemOp(0xf9a0, 0x0c20 | neonSize(lane) << 6, neonNumber(rd), rn);
+    }
+#endif // CPU(ARM_NEON)
+
     void nop()
     {
         m_formatter.oneWordOp8Imm8(OP_NOP_T1, 0);
@@ -3308,6 +3467,60 @@ private:
         result.m_value.imm8 = value & 255;
     }
 
+#if CPU(ARM_NEON)
+    static constexpr unsigned neonNumber(FPDoubleRegisterID reg) { return reg; }
+    static constexpr unsigned neonNumber(FPQuadRegisterID reg) { return reg * 2; }
+    template<typename V> static constexpr uint16_t neonQ = std::is_same_v<V, FPQuadRegisterID> ? 0x40 : 0;
+    static constexpr uint16_t neonU(SIMDSignMode sign)
+    {
+        ASSERT_UNDER_CONSTEXPR_CONTEXT(sign != SIMDSignMode::None);
+        return sign == SIMDSignMode::Unsigned ? 0x1000 : 0;
+    }
+    static constexpr unsigned neonSize(SIMDLane lane) { return WTF::fastLog2(elementByteSize(lane)); }
+
+    template<typename V> void neonThree(uint16_t op1, uint16_t op2, V rd, V rn, V rm)
+    {
+        m_formatter.neonOp(op1, op2 | neonQ<V>, neonNumber(rd), neonNumber(rn), neonNumber(rm));
+    }
+    template<typename V> void neonThreeSame(uint16_t op1, uint16_t op2, SIMDLane lane, V rd, V rn, V rm)
+    {
+        neonThree(op1 | neonSize(lane) << 4, op2, rd, rn, rm);
+    }
+    template<typename D, typename M> void neonTwo(uint16_t op1, uint16_t op2, SIMDLane lane, D rd, M rm)
+    {
+        ASSERT(elementByteSize(lane) < 8);
+        m_formatter.neonOp(op1 | neonSize(lane) << 2, op2, neonNumber(rd), 0, neonNumber(rm));
+    }
+    template<typename V> void neonTwoSame(uint16_t op1, uint16_t op2, SIMDLane lane, V rd, V rm)
+    {
+        neonTwo(op1, op2 | neonQ<V>, lane, rd, rm);
+    }
+    // The size of the elements and the shift share seven bits: L (bit 7 of the second halfword) and imm6.
+    template<typename V> void neonShiftLeft(uint16_t op1, uint16_t op2, SIMDLane lane, V rd, V rm, unsigned shift)
+    {
+        unsigned bits = elementByteSize(lane) * CHAR_BIT;
+        ASSERT(shift < bits);
+        m_formatter.neonOp(op1 | ((bits + shift) & 63), op2 | neonQ<V> | (bits == 64) << 7, neonNumber(rd), 0, neonNumber(rm));
+    }
+    template<typename V> void neonShiftRight(uint16_t op1, uint16_t op2, SIMDLane lane, V rd, V rm, unsigned shift)
+    {
+        unsigned bits = elementByteSize(lane) * CHAR_BIT;
+        ASSERT(shift && shift <= bits);
+        m_formatter.neonOp(op1 | ((2 * bits - shift) & 63), op2 | neonQ<V> | (bits == 64) << 7, neonNumber(rd), 0, neonNumber(rm));
+    }
+    static unsigned neonElementBits(SIMDLane lane, unsigned element)
+    {
+        ASSERT(elementByteSize(lane) < 8 && element < 8 / elementByteSize(lane));
+        constexpr uint8_t sizeBits[] = { 8, 1, 0 };
+        return sizeBits[neonSize(lane)] | element << neonSize(lane);
+    }
+    void neonElementMemOp(uint16_t op1, SIMDLane lane, FPDoubleRegisterID rd, unsigned element, RegisterID rn)
+    {
+        ASSERT(elementByteSize(lane) < 8 && element < 8 / elementByteSize(lane));
+        m_formatter.neonMemOp(op1, neonSize(lane) << 10 | element << (5 + neonSize(lane)), rd, rn);
+    }
+#endif // CPU(ARM_NEON)
+
     class ARMInstructionFormatter {
     public:
         ALWAYS_INLINE void oneWordOp5Reg3Imm8(OpcodeID op, RegisterID rd, uint8_t imm)
@@ -3430,6 +3643,34 @@ private:
             m_buffer.putShort(op1 | (up << 7) | rd.bits1() << 6 | rn);
             m_buffer.putShort(op2 | rd.bits4() << 12 | size << 8 | offset);
         }
+
+#if CPU(ARM_NEON)
+        // Advanced SIMD data processing:
+        //    1111111111D11nnnn:dddd1111NxMxmmmm with the register numbers Ddddd, Nnnnn and Mmmmm (those of d registers).
+        // Instructions with fewer registers keep other things in n's place, which are then part of op1 and op2.
+        ALWAYS_INLINE void neonOp(uint16_t op1, uint16_t op2, unsigned rd, unsigned rn, unsigned rm)
+        {
+            ASSERT(!(op1 & 0x0040) && !(op2 & 0xf02f & ~(rm ? 0 : 0x002f)));
+            m_buffer.putShort(op1 | (rd >> 4) << 6 | (rn & 15));
+            m_buffer.putShort(op2 | (rd & 15) << 12 | (rn >> 4) << 7 | (rm >> 4) << 5 | (rm & 15));
+        }
+
+        // Between an element and a core register:
+        //    11111111111xnnnn:tttt1111Nxx11111
+        ALWAYS_INLINE void neonCoreOp(uint16_t op1, uint16_t op2, unsigned rn, RegisterID rt)
+        {
+            m_buffer.putShort(op1 | (rn & 15));
+            m_buffer.putShort(op2 | rt << 12 | (rn >> 4) << 7);
+        }
+
+        // Load and store of elements. 15 in the place of the index register means: none, and leave the base register alone.
+        ALWAYS_INLINE void neonMemOp(uint16_t op1, uint16_t op2, unsigned rd, RegisterID rn)
+        {
+            ASSERT(rn != ARMRegisters::pc);
+            m_buffer.putShort(op1 | (rd >> 4) << 6 | rn);
+            m_buffer.putShort(op2 | (rd & 15) << 12 | 0xf);
+        }
+#endif // CPU(ARM_NEON)
 
         // Administrative methods:
 

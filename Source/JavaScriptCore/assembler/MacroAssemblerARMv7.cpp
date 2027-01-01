@@ -392,6 +392,1024 @@ void MacroAssembler::probe(Probe::Function function, void* arg)
     m_assembler.blx(ip);
 }
 
+#if CPU(ARM_NEON)
+
+// The sequences for f64x2 comparisons, min, max, pmin and pmax, for f32x4.pmin, pmax and div, for i64x2 comparisons, abs, mul and
+// all_true, and for narrowing and the dot product follow V8's Liftoff for ARM (src/wasm/baseline/arm/liftoff-assembler-arm-inl.h
+// and src/codegen/arm/macro-assembler-arm.cc), whose notice is:
+//
+// Copyright 2017 the V8 project authors. All rights reserved.
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+//       notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+//       copyright notice, this list of conditions and the following
+//       disclaimer in the documentation and/or other materials provided
+//       with the distribution.
+//     * Neither the name of Google Inc. nor the names of its
+//       contributors may be used to endorse or promote products derived
+//       from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+// Each of these functions may be given one register for several of its operands and for its result, unless the header says
+// otherwise. That decides the order of many instructions below.
+
+static constexpr uint8_t float64One = 0x70; // As VMOV's modified constant.
+
+struct VectorImmediate {
+    uint8_t cmode;
+    bool op;
+    uint8_t imm8;
+};
+
+// A constant of 64 bits as VMOV or VMVN takes it.
+static std::optional<VectorImmediate> encodeVectorImmediate(uint64_t value)
+{
+    auto allBytesAreZeroOrOnes = [&] {
+        for (unsigned i = 0; i < 64; i += 8) {
+            uint8_t byte = value >> i;
+            if (byte && byte != 0xff)
+                return false;
+        }
+        return true;
+    };
+
+    uint32_t word = value;
+    if (word == value >> 32) {
+        uint16_t half = word;
+        if (half == word >> 16) {
+            uint8_t byte = half;
+            if (byte == half >> 8)
+                return { { 14, false, byte } };
+            if (!(half & 0xff00))
+                return { { 8, false, static_cast<uint8_t>(half) } };
+            if (!(half & 0x00ff))
+                return { { 10, false, static_cast<uint8_t>(half >> 8) } };
+            uint16_t inverted = ~half;
+            if (!(inverted & 0xff00))
+                return { { 8, true, static_cast<uint8_t>(inverted) } };
+            if (!(inverted & 0x00ff))
+                return { { 10, true, static_cast<uint8_t>(inverted >> 8) } };
+        }
+        for (bool op : { false, true }) {
+            uint32_t bits = op ? ~word : word;
+            for (uint8_t i = 0; i < 4; ++i) {
+                if (!(bits & ~(0xffu << (8 * i))))
+                    return { { static_cast<uint8_t>(2 * i), op, static_cast<uint8_t>(bits >> (8 * i)) } };
+            }
+            if ((bits & 0xffff00ff) == 0xff)
+                return { { 12, op, static_cast<uint8_t>(bits >> 8) } };
+            if ((bits & 0xff00ffff) == 0xffff)
+                return { { 13, op, static_cast<uint8_t>(bits >> 16) } };
+        }
+        // A float with a small exponent and four bits of fraction: aBbbbbbc defgh000 and 16 more zeros, where B is the opposite of b.
+        uint32_t exponentTop = (word >> 25) & 0x3f;
+        if (!(word & 0x7ffff) && (exponentTop == 0x1f || exponentTop == 0x20))
+            return { { 15, false, static_cast<uint8_t>((word >> 24 & 0x80) | (word >> 19 & 0x7f)) } };
+    }
+    if (allBytesAreZeroOrOnes()) {
+        uint8_t imm8 = 0;
+        for (unsigned i = 0; i < 8; ++i)
+            imm8 |= ((value >> (8 * i)) & 1) << i;
+        return { { 14, true, imm8 } };
+    }
+    return std::nullopt;
+}
+
+bool MacroAssemblerARMv7::tryMove128ToVector(v128_t value, FPRegisterID dest)
+{
+    auto low = encodeVectorImmediate(value.u64x2[0]);
+    if (value.u64x2[0] == value.u64x2[1]) {
+        if (low) {
+            m_assembler.vmov_imm(vectorRegister(dest), low->cmode, low->op, low->imm8);
+            return true;
+        }
+        if (value.u32x4[0] == value.u32x4[1]) {
+            RegisterID scratch = getCachedDataTempRegisterIDAndInvalidate();
+            move(TrustedImm32(value.u32x4[0]), scratch);
+            vectorSplat(SIMDLane::i32x4, scratch, dest);
+            return true;
+        }
+        return false;
+    }
+    auto high = encodeVectorImmediate(value.u64x2[1]);
+    if (!low || !high)
+        return false;
+    m_assembler.vmov_imm(vectorLowHalf(dest), low->cmode, low->op, low->imm8);
+    m_assembler.vmov_imm(vectorHighHalf(dest), high->cmode, high->op, high->imm8);
+    return true;
+}
+
+void MacroAssemblerARMv7::vectorReplaceLane(SIMDLane lane, TrustedImm32 laneIndex, FPRegisterID src, FPRegisterID dest)
+{
+    FPRegisterID half = vectorHalf(dest, lane, laneIndex);
+    if (lane == SIMDLane::f64x2) {
+        m_assembler.vmov(half, src);
+        return;
+    }
+    ASSERT(lane == SIMDLane::f32x4);
+    if (elementInHalf(lane, laneIndex)) {
+        m_assembler.vsli(SIMDLane::i64x2, half, src, 32);
+        return;
+    }
+    // Three NEON instructions would do it without a core register, but each waits for the one before.
+    RegisterID scratch = getCachedDataTempRegisterIDAndInvalidate();
+    moveFloatTo32(src, scratch);
+    m_assembler.vmovToElement(lane, half, 0, scratch);
+}
+
+void MacroAssemblerARMv7::vectorBitwiseSelect(FPRegisterID left, FPRegisterID right, FPRegisterID selector, FPRegisterID dest)
+{
+    FPQuadRegisterID d = vectorRegister(dest);
+    if (dest == selector)
+        m_assembler.vbsl(d, vectorRegister(left), vectorRegister(right));
+    else if (dest == left)
+        m_assembler.vbif(d, vectorRegister(right), vectorRegister(selector));
+    else if (dest == right)
+        m_assembler.vbit(d, vectorRegister(left), vectorRegister(selector));
+    else {
+        moveVector(selector, dest);
+        m_assembler.vbsl(d, vectorRegister(left), vectorRegister(right));
+    }
+}
+
+void MacroAssemblerARMv7::vectorAdd(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest)
+{
+    if (info.lane == SIMDLane::f32x4)
+        m_assembler.vadd_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+    else if (info.lane == SIMDLane::f64x2)
+        forEachVectorHalf([&](auto half) { m_assembler.vadd(half(dest), half(left), half(right)); });
+    else
+        m_assembler.vadd_i(info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+}
+
+void MacroAssemblerARMv7::vectorSub(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest)
+{
+    if (info.lane == SIMDLane::f32x4)
+        m_assembler.vsub_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+    else if (info.lane == SIMDLane::f64x2)
+        forEachVectorHalf([&](auto half) { m_assembler.vsub(half(dest), half(left), half(right)); });
+    else
+        m_assembler.vsub_i(info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+}
+
+void MacroAssemblerARMv7::vectorMul(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest)
+{
+    if (info.lane == SIMDLane::f32x4)
+        m_assembler.vmul_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+    else if (info.lane == SIMDLane::f64x2)
+        forEachVectorHalf([&](auto half) { m_assembler.vmul(half(dest), half(left), half(right)); });
+    else
+        m_assembler.vmul_i(info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+}
+
+void MacroAssemblerARMv7::vectorMulInt64(FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2)
+{
+    FPRegisterID leftLow = vectorLowHalf(scratch1);
+    FPRegisterID leftHigh = vectorHighHalf(scratch1);
+    FPRegisterID rightLow = leftLow;
+    FPRegisterID rightHigh = leftHigh;
+    FPQuadRegisterID d = vectorRegister(dest);
+    m_assembler.vmovn(SIMDLane::i32x4, leftLow, vectorRegister(left));
+    m_assembler.vshrn(SIMDLane::i32x4, leftHigh, vectorRegister(left), 32);
+    if (left != right) {
+        rightLow = vectorLowHalf(scratch2);
+        rightHigh = vectorHighHalf(scratch2);
+        m_assembler.vmovn(SIMDLane::i32x4, rightLow, vectorRegister(right));
+        m_assembler.vshrn(SIMDLane::i32x4, rightHigh, vectorRegister(right), 32);
+    }
+    m_assembler.vmull(SIMDSignMode::Unsigned, SIMDLane::i32x4, d, leftLow, rightHigh);
+    m_assembler.vmlal(SIMDSignMode::Unsigned, SIMDLane::i32x4, d, leftHigh, rightLow);
+    m_assembler.vshl(SIMDLane::i64x2, d, d, 32u);
+    m_assembler.vmlal(SIMDSignMode::Unsigned, SIMDLane::i32x4, d, leftLow, rightLow);
+}
+
+void MacroAssemblerARMv7::vectorMulInt64OfUInt32(FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    m_assembler.vmovn(SIMDLane::i32x4, vectorLowHalf(scratch), vectorRegister(left));
+    m_assembler.vmovn(SIMDLane::i32x4, vectorHighHalf(scratch), vectorRegister(right));
+    m_assembler.vmull(SIMDSignMode::Unsigned, SIMDLane::i32x4, vectorRegister(dest), vectorLowHalf(scratch), vectorHighHalf(scratch));
+}
+
+void MacroAssemblerARMv7::vectorDiv(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    if (info.lane == SIMDLane::f64x2) {
+        forEachVectorHalf([&](auto half) { m_assembler.vdiv(half(dest), half(left), half(right)); });
+        return;
+    }
+    // The VFP divides, and its s registers are d0 to d15 only.
+    ASSERT(info.lane == SIMDLane::f32x4);
+    FPRegisterID dividend = vectorLowHalf(scratch);
+    FPRegisterID divisor = vectorHighHalf(scratch);
+    forEachVectorHalf([&](auto half) {
+        m_assembler.vmov(dividend, half(left));
+        m_assembler.vmov(divisor, half(right));
+        m_assembler.vdiv(asSingle(dividend), asSingle(dividend), asSingle(divisor));
+        m_assembler.vdiv(asSingleUpper(dividend), asSingleUpper(dividend), asSingleUpper(divisor));
+        m_assembler.vmov(half(dest), dividend);
+    });
+}
+
+void MacroAssemblerARMv7::vectorMinMaxFloat64(bool isMin, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    FPRegisterID result = vectorLowHalf(scratch);
+    FPRegisterID ifEqual = vectorHighHalf(scratch);
+    forEachVectorHalf([&](auto half) {
+        FPRegisterID l = half(left);
+        FPRegisterID r = half(right);
+        // Equal numbers have the same bits, except for 0 and -0: -0 is the lesser one.
+        if (isMin)
+            m_assembler.vorr(ifEqual, l, r);
+        else
+            m_assembler.vand(ifEqual, l, r);
+        m_assembler.vcmp(l, r);
+        m_assembler.vmrs();
+        m_assembler.it(ARMv7Assembler::ConditionMI, false);
+        m_assembler.vmov(result, isMin ? l : r);
+        m_assembler.vmov(result, isMin ? r : l);
+        m_assembler.it(ARMv7Assembler::ConditionEQ);
+        m_assembler.vmov(result, ifEqual);
+        m_assembler.it(ARMv7Assembler::ConditionVS);
+        m_assembler.vadd(result, l, r); // Unordered: a quiet NaN.
+        m_assembler.vmov(half(dest), result);
+    });
+}
+
+void MacroAssemblerARMv7::vectorMin(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    if (info.lane == SIMDLane::f32x4)
+        m_assembler.vmin_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+    else if (info.lane == SIMDLane::f64x2)
+        vectorMinMaxFloat64(true, left, right, dest, scratch);
+    else
+        m_assembler.vmin_i(info.signMode, info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+}
+
+void MacroAssemblerARMv7::vectorMax(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    if (info.lane == SIMDLane::f32x4)
+        m_assembler.vmax_f32(vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+    else if (info.lane == SIMDLane::f64x2)
+        vectorMinMaxFloat64(false, left, right, dest, scratch);
+    else
+        m_assembler.vmax_i(info.signMode, info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right));
+}
+
+// right < left ? right : left
+void MacroAssemblerARMv7::vectorPmin(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    if (info.lane == SIMDLane::f32x4) {
+        m_assembler.vcgt_f32(vectorRegister(scratch), vectorRegister(left), vectorRegister(right));
+        m_assembler.vbsl(vectorRegister(scratch), vectorRegister(right), vectorRegister(left));
+    } else {
+        ASSERT(info.lane == SIMDLane::f64x2);
+        forEachVectorHalf([&](auto half) {
+            m_assembler.vcmp(half(right), half(left));
+            m_assembler.vmrs();
+            m_assembler.it(ARMv7Assembler::ConditionMI, false);
+            m_assembler.vmov(half(scratch), half(right));
+            m_assembler.vmov(half(scratch), half(left));
+        });
+    }
+    moveVector(scratch, dest);
+}
+
+// left < right ? right : left
+void MacroAssemblerARMv7::vectorPmax(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    if (info.lane == SIMDLane::f32x4) {
+        m_assembler.vcgt_f32(vectorRegister(scratch), vectorRegister(right), vectorRegister(left));
+        m_assembler.vbsl(vectorRegister(scratch), vectorRegister(right), vectorRegister(left));
+    } else {
+        ASSERT(info.lane == SIMDLane::f64x2);
+        forEachVectorHalf([&](auto half) {
+            m_assembler.vcmp(half(left), half(right));
+            m_assembler.vmrs();
+            m_assembler.it(ARMv7Assembler::ConditionMI, false);
+            m_assembler.vmov(half(scratch), half(right));
+            m_assembler.vmov(half(scratch), half(left));
+        });
+    }
+    moveVector(scratch, dest);
+}
+
+void MacroAssemblerARMv7::vectorAbs(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch)
+{
+    FPQuadRegisterID d = vectorRegister(dest);
+    FPQuadRegisterID source = vectorRegister(input);
+    FPQuadRegisterID sign = vectorRegister(scratch);
+    switch (info.lane) {
+    case SIMDLane::f32x4:
+        m_assembler.vabs_f32(d, source);
+        return;
+    case SIMDLane::f64x2:
+        forEachVectorHalf([&](auto half) { m_assembler.vabs(half(dest), half(input)); });
+        return;
+    case SIMDLane::i64x2:
+        m_assembler.vshr(SIMDSignMode::Signed, SIMDLane::i64x2, sign, source, 63);
+        m_assembler.veor(d, source, sign);
+        m_assembler.vsub_i(SIMDLane::i64x2, d, d, sign);
+        return;
+    default:
+        m_assembler.vabs_i(info.lane, d, source);
+    }
+}
+
+void MacroAssemblerARMv7::vectorNeg(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch)
+{
+    switch (info.lane) {
+    case SIMDLane::f32x4:
+        m_assembler.vneg_f32(vectorRegister(dest), vectorRegister(input));
+        return;
+    case SIMDLane::f64x2:
+        forEachVectorHalf([&](auto half) { m_assembler.vneg(half(dest), half(input)); });
+        return;
+    case SIMDLane::i64x2:
+        moveZeroToVector(scratch);
+        m_assembler.vsub_i(SIMDLane::i64x2, vectorRegister(dest), vectorRegister(scratch), vectorRegister(input));
+        return;
+    default:
+        m_assembler.vneg_i(info.lane, vectorRegister(dest), vectorRegister(input));
+    }
+}
+
+void MacroAssemblerARMv7::vectorSqrt(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch)
+{
+    if (info.lane == SIMDLane::f64x2) {
+        forEachVectorHalf([&](auto half) { m_assembler.vsqrt(half(dest), half(input)); });
+        return;
+    }
+    ASSERT(info.lane == SIMDLane::f32x4);
+    moveVector(input, scratch);
+    forEachVectorHalf([&](auto half) {
+        FPRegisterID pair = half(scratch);
+        m_assembler.vsqrt(asSingle(pair), asSingle(pair));
+        m_assembler.vsqrt(asSingleUpper(pair), asSingleUpper(pair));
+    });
+    moveVector(scratch, dest);
+}
+
+void MacroAssemblerARMv7::compareIntegerVector(RelationalCondition cond, SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    FPQuadRegisterID d = vectorRegister(dest);
+    FPQuadRegisterID l = vectorRegister(left);
+    FPQuadRegisterID r = vectorRegister(right);
+
+    if (info.lane == SIMDLane::i64x2) {
+        // NEON doesn't compare elements of 64 bits. The sign of a difference that saturates instead of overflowing tells which is greater.
+        auto isGreater = [&](FPQuadRegisterID l, FPQuadRegisterID r) {
+            m_assembler.vqsub(SIMDSignMode::Signed, SIMDLane::i64x2, d, r, l);
+            m_assembler.vshr(SIMDSignMode::Signed, SIMDLane::i64x2, d, d, 63);
+        };
+        switch (cond) {
+        case Equal:
+            m_assembler.vceq_i(SIMDLane::i32x4, d, l, r);
+            m_assembler.vrev64(SIMDLane::i32x4, vectorRegister(scratch), d);
+            m_assembler.vand(d, d, vectorRegister(scratch));
+            return;
+        case NotEqual:
+            m_assembler.vceq_i(SIMDLane::i32x4, d, l, r);
+            m_assembler.vrev64(SIMDLane::i32x4, vectorRegister(scratch), d);
+            m_assembler.vmvn(d, d);
+            m_assembler.vorn(d, d, vectorRegister(scratch));
+            return;
+        case GreaterThan:
+            isGreater(l, r);
+            return;
+        case LessThan:
+            isGreater(r, l);
+            return;
+        case GreaterThanOrEqual:
+            isGreater(r, l);
+            m_assembler.vmvn(d, d);
+            return;
+        case LessThanOrEqual:
+            isGreater(l, r);
+            m_assembler.vmvn(d, d);
+            return;
+        default: // WebAssembly has no unsigned ones.
+            RELEASE_ASSERT_NOT_REACHED();
+        }
+    }
+
+    switch (cond) {
+    case Equal:
+        m_assembler.vceq_i(info.lane, d, l, r);
+        return;
+    case NotEqual:
+        m_assembler.vceq_i(info.lane, d, l, r);
+        m_assembler.vmvn(d, d);
+        return;
+    case Above:
+        m_assembler.vcgt_i(SIMDSignMode::Unsigned, info.lane, d, l, r);
+        return;
+    case AboveOrEqual:
+        m_assembler.vcge_i(SIMDSignMode::Unsigned, info.lane, d, l, r);
+        return;
+    case Below:
+        m_assembler.vcgt_i(SIMDSignMode::Unsigned, info.lane, d, r, l);
+        return;
+    case BelowOrEqual:
+        m_assembler.vcge_i(SIMDSignMode::Unsigned, info.lane, d, r, l);
+        return;
+    case GreaterThan:
+        m_assembler.vcgt_i(SIMDSignMode::Signed, info.lane, d, l, r);
+        return;
+    case GreaterThanOrEqual:
+        m_assembler.vcge_i(SIMDSignMode::Signed, info.lane, d, l, r);
+        return;
+    case LessThan:
+        m_assembler.vcgt_i(SIMDSignMode::Signed, info.lane, d, r, l);
+        return;
+    case LessThanOrEqual:
+        m_assembler.vcge_i(SIMDSignMode::Signed, info.lane, d, r, l);
+        return;
+    }
+    RELEASE_ASSERT_NOT_REACHED();
+}
+
+void MacroAssemblerARMv7::compareFloatingPointVector(DoubleCondition cond, SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    if (info.lane == SIMDLane::f64x2) {
+        FPRegisterID mask = vectorLowHalf(scratch);
+        FPRegisterID zero = vectorHighHalf(scratch);
+        m_assembler.vmov_i32Zero(zero);
+        forEachVectorHalf([&](auto half) {
+            m_assembler.vmov_allOnes(mask);
+            m_assembler.vcmp(half(left), half(right));
+            m_assembler.vmrs();
+            m_assembler.it(ARMv7Assembler::invert(armV7Condition(cond)));
+            m_assembler.vmov(mask, zero);
+            m_assembler.vmov(half(dest), mask);
+        });
+        return;
+    }
+
+    ASSERT(info.lane == SIMDLane::f32x4);
+    FPQuadRegisterID d = vectorRegister(dest);
+    FPQuadRegisterID l = vectorRegister(left);
+    FPQuadRegisterID r = vectorRegister(right);
+    switch (cond) {
+    case DoubleEqualAndOrdered:
+        m_assembler.vceq_f32(d, l, r);
+        return;
+    case DoubleNotEqualOrUnordered:
+        m_assembler.vceq_f32(d, l, r);
+        m_assembler.vmvn(d, d);
+        return;
+    case DoubleGreaterThanAndOrdered:
+        m_assembler.vcgt_f32(d, l, r);
+        return;
+    case DoubleGreaterThanOrEqualAndOrdered:
+        m_assembler.vcge_f32(d, l, r);
+        return;
+    case DoubleLessThanAndOrdered:
+        m_assembler.vcgt_f32(d, r, l);
+        return;
+    case DoubleLessThanOrEqualAndOrdered:
+        m_assembler.vcge_f32(d, r, l);
+        return;
+    default: // WebAssembly has no others.
+        RELEASE_ASSERT_NOT_REACHED();
+    }
+}
+
+void MacroAssemblerARMv7::vectorNarrow(SIMDInfo info, FPRegisterID lower, FPRegisterID upper, FPRegisterID dest, FPRegisterID scratch)
+{
+    SIMDLane lane = narrowedLane(info.lane);
+    auto narrow = [&](FPRegisterID half, FPRegisterID source) {
+        // The elements that go in are signed in both cases.
+        if (info.signMode == SIMDSignMode::Signed)
+            m_assembler.vqmovn(SIMDSignMode::Signed, lane, half, vectorRegister(source));
+        else
+            m_assembler.vqmovun(lane, half, vectorRegister(source));
+    };
+    if (dest != upper) {
+        narrow(vectorLowHalf(dest), lower);
+        narrow(vectorHighHalf(dest), upper);
+    } else if (dest != lower) {
+        narrow(vectorHighHalf(dest), upper);
+        narrow(vectorLowHalf(dest), lower);
+    } else {
+        narrow(vectorLowHalf(scratch), lower);
+        m_assembler.vmov(vectorLowHalf(dest), vectorLowHalf(scratch));
+        m_assembler.vmov(vectorHighHalf(dest), vectorLowHalf(scratch));
+    }
+}
+
+void MacroAssemblerARMv7::vectorDotProduct(FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    m_assembler.vmull(SIMDSignMode::Signed, SIMDLane::i16x8, vectorRegister(scratch), vectorLowHalf(left), vectorLowHalf(right));
+    m_assembler.vmull(SIMDSignMode::Signed, SIMDLane::i16x8, vectorRegister(dest), vectorHighHalf(left), vectorHighHalf(right));
+    m_assembler.vpadd_i(SIMDLane::i32x4, vectorHighHalf(dest), vectorLowHalf(dest), vectorHighHalf(dest));
+    m_assembler.vpadd_i(SIMDLane::i32x4, vectorLowHalf(dest), vectorLowHalf(scratch), vectorHighHalf(scratch));
+}
+
+void MacroAssemblerARMv7::vectorCeil(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2)
+{
+    vectorRound(RoundingMode::Ceil, info, input, dest, scratch1, scratch2);
+}
+
+void MacroAssemblerARMv7::vectorFloor(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2)
+{
+    vectorRound(RoundingMode::Floor, info, input, dest, scratch1, scratch2);
+}
+
+void MacroAssemblerARMv7::vectorTrunc(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2)
+{
+    vectorRound(RoundingMode::Trunc, info, input, dest, scratch1, scratch2);
+}
+
+void MacroAssemblerARMv7::vectorNearest(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2)
+{
+    vectorRound(RoundingMode::Nearest, info, input, dest, scratch1, scratch2);
+}
+
+// ARMv7 has no instruction that rounds to a whole floating-point number.
+void MacroAssemblerARMv7::vectorRound(RoundingMode mode, SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2)
+{
+    ASSERT(input != dest && input != scratch2 && dest != scratch2);
+
+    if (info.lane == SIMDLane::f64x2) {
+        // Adding 2^52 to a positive number below it leaves no room for a fraction: the sum is rounded to nearest, ties to even.
+        FPRegisterID magnitude = vectorLowHalf(scratch1);
+        FPRegisterID rounded = vectorHighHalf(scratch1);
+        FPRegisterID twoTo52 = vectorLowHalf(scratch2);
+        FPRegisterID one = vectorHighHalf(scratch2);
+        RegisterID low = getCachedDataTempRegisterIDAndInvalidate();
+        RegisterID high = getCachedAddressTempRegisterIDAndInvalidate();
+        move(TrustedImm32(0), low);
+        move(TrustedImm32(0x43300000), high);
+        m_assembler.vmov(twoTo52, low, high);
+        if (mode != RoundingMode::Nearest)
+            m_assembler.vmov_f64(one, float64One);
+
+        auto copySign = [&] { m_assembler.vsli(SIMDLane::i64x2, rounded, magnitude, 63); }; // magnitude holds the sign in its lowest bit by then.
+        forEachVectorHalf([&](auto half) {
+            m_assembler.vabs(magnitude, half(input));
+            m_assembler.vadd(rounded, magnitude, twoTo52);
+            m_assembler.vsub(rounded, rounded, twoTo52);
+            m_assembler.vcmp(magnitude, twoTo52);
+            m_assembler.vmrs();
+            m_assembler.it(ARMv7Assembler::ConditionGE); // Whole already. Not so for NaN, which the sum has made quiet.
+            m_assembler.vmov(rounded, magnitude);
+            if (mode == RoundingMode::Trunc) {
+                m_assembler.vcmp(rounded, magnitude);
+                m_assembler.vmrs();
+                m_assembler.it(ARMv7Assembler::ConditionGT);
+                m_assembler.vsub(rounded, rounded, one);
+            }
+            m_assembler.vshr(SIMDSignMode::Unsigned, SIMDLane::i64x2, magnitude, half(input), 63);
+            copySign();
+            if (mode == RoundingMode::Floor) {
+                m_assembler.vcmp(rounded, half(input));
+                m_assembler.vmrs();
+                m_assembler.it(ARMv7Assembler::ConditionGT);
+                m_assembler.vsub(rounded, rounded, one);
+            } else if (mode == RoundingMode::Ceil) {
+                m_assembler.vcmp(rounded, half(input));
+                m_assembler.vmrs();
+                m_assembler.it(ARMv7Assembler::ConditionMI);
+                m_assembler.vadd(rounded, rounded, one);
+                copySign(); // -0.5 becomes -0.
+            }
+            m_assembler.vmov(half(dest), rounded);
+        });
+        return;
+    }
+
+    ASSERT(info.lane == SIMDLane::f32x4);
+    FPQuadRegisterID source = vectorRegister(input);
+    FPQuadRegisterID d = vectorRegister(dest);
+    FPQuadRegisterID rounded = vectorRegister(scratch1);
+    FPQuadRegisterID x = vectorRegister(scratch2);
+    FPQuadRegisterID signBit = x;
+    auto moveTwoTo23 = [&] { m_assembler.vmov_imm(x, 6, false, 0x4b); }; // 0x4b000000 as a float. From there on every number is whole.
+    if (mode == RoundingMode::Nearest) {
+        signBit = d;
+        moveTwoTo23();
+        m_assembler.vabs_f32(rounded, source);
+        m_assembler.vadd_f32(rounded, rounded, x);
+        m_assembler.vsub_f32(rounded, rounded, x);
+    } else {
+        m_assembler.vcvt_f32ToI32(SIMDSignMode::Signed, rounded, source);
+        m_assembler.vcvt_i32ToF32(SIMDSignMode::Signed, rounded, rounded);
+    }
+    m_assembler.vmov_imm(signBit, 6, false, 0x80);
+    m_assembler.vbit(rounded, source, signBit);
+
+    // One down or up where a fraction was cut off on the other side. Compared as integers: a subnormal number isn't 0.
+    if (mode == RoundingMode::Floor) {
+        m_assembler.vceq_i(SIMDLane::i32x4, d, rounded, source);
+        m_assembler.vbic(d, source, d);
+        m_assembler.vshr(SIMDSignMode::Unsigned, SIMDLane::i32x4, d, d, 31);
+        m_assembler.vcvt_i32ToF32(SIMDSignMode::Signed, d, d);
+        m_assembler.vsub_f32(rounded, rounded, d);
+    } else if (mode == RoundingMode::Ceil) {
+        m_assembler.vceq_i(SIMDLane::i32x4, d, rounded, source);
+        m_assembler.vorr(d, d, source);
+        m_assembler.vmvn(d, d);
+        m_assembler.vshr(SIMDSignMode::Signed, SIMDLane::i32x4, d, d, 31);
+        m_assembler.vcvt_i32ToF32(SIMDSignMode::Signed, d, d);
+        m_assembler.vsub_f32(rounded, rounded, d);
+    }
+
+    // Large numbers stay as they are. Adding -0 makes NaNs quiet.
+    m_assembler.vadd_f32(d, source, signBit);
+    if (mode != RoundingMode::Nearest)
+        moveTwoTo23();
+    m_assembler.vacgt_f32(x, x, source);
+    m_assembler.vbit(d, rounded, x);
+}
+
+void MacroAssemblerARMv7::vectorConvertLow(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch)
+{
+    FPRegisterID integers = vectorLowHalf(scratch);
+    m_assembler.vmov(integers, vectorLowHalf(input));
+    if (info.signMode == SIMDSignMode::Signed) {
+        m_assembler.vcvt_signedToFloatingPoint(vectorLowHalf(dest), asSingle(integers));
+        m_assembler.vcvt_signedToFloatingPoint(vectorHighHalf(dest), asSingleUpper(integers));
+    } else {
+        m_assembler.vcvt_unsignedToFloatingPoint(vectorLowHalf(dest), asSingle(integers));
+        m_assembler.vcvt_unsignedToFloatingPoint(vectorHighHalf(dest), asSingleUpper(integers));
+    }
+}
+
+void MacroAssemblerARMv7::vectorTruncSat(SIMDInfo info, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch)
+{
+    // VCVT does what WebAssembly wants: it saturates, and NaN becomes 0.
+    if (info.lane == SIMDLane::f32x4) {
+        m_assembler.vcvt_f32ToI32(info.signMode, vectorRegister(dest), vectorRegister(input));
+        return;
+    }
+    ASSERT(info.lane == SIMDLane::f64x2);
+    FPRegisterID integers = vectorLowHalf(scratch);
+    if (info.signMode == SIMDSignMode::Signed) {
+        m_assembler.vcvt_floatingPointToSigned(asSingle(integers), vectorLowHalf(input));
+        m_assembler.vcvt_floatingPointToSigned(asSingleUpper(integers), vectorHighHalf(input));
+    } else {
+        m_assembler.vcvt_floatingPointToUnsigned(asSingle(integers), vectorLowHalf(input));
+        m_assembler.vcvt_floatingPointToUnsigned(asSingleUpper(integers), vectorHighHalf(input));
+    }
+    m_assembler.vmov_i32Zero(vectorHighHalf(scratch));
+    moveVector(scratch, dest);
+}
+
+void MacroAssemblerARMv7::vectorPromote(FPRegisterID input, FPRegisterID dest, FPRegisterID scratch)
+{
+    FPRegisterID floats = vectorLowHalf(scratch);
+    m_assembler.vmov(floats, vectorLowHalf(input));
+    m_assembler.vcvtds(vectorLowHalf(dest), asSingle(floats));
+    m_assembler.vcvtds(vectorHighHalf(dest), asSingleUpper(floats));
+}
+
+void MacroAssemblerARMv7::vectorDemote(FPRegisterID input, FPRegisterID dest, FPRegisterID scratch)
+{
+    FPRegisterID floats = vectorLowHalf(scratch);
+    m_assembler.vcvtsd(asSingle(floats), vectorLowHalf(input));
+    m_assembler.vcvtsd(asSingleUpper(floats), vectorHighHalf(input));
+    m_assembler.vmov_i32Zero(vectorHighHalf(scratch));
+    moveVector(scratch, dest);
+}
+
+void MacroAssemblerARMv7::vectorSwizzle(FPRegisterID input, FPRegisterID control, FPRegisterID dest, FPRegisterID scratch)
+{
+    FPRegisterID result = dest == input || dest == control ? scratch : dest;
+    vectorTableLookup(input, 1, control, result);
+    moveVector(result, dest);
+}
+
+void MacroAssemblerARMv7::vectorTableLookup(FPRegisterID firstTable, unsigned registerCount, FPRegisterID control, FPRegisterID dest)
+{
+    forEachVectorHalf([&](auto half) { m_assembler.vtbl(half(dest), vectorLowHalf(firstTable), 2 * registerCount, half(control)); });
+}
+
+void MacroAssemblerARMv7::vectorTableLookupAndKeep(FPRegisterID table, FPRegisterID control, FPRegisterID dest)
+{
+    forEachVectorHalf([&](auto half) { m_assembler.vtbx(half(dest), vectorLowHalf(table), 2, half(control)); });
+}
+
+bool MacroAssemblerARMv7::tryVectorShuffle(v128_t pattern, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch)
+{
+    ASSERT(dest != left && dest != right);
+
+    std::array<uint8_t, 16> indices;
+    bool usesLeft = false;
+    bool usesRight = false;
+    for (unsigned i = 0; i < 16; ++i) {
+        uint8_t index = pattern.u8x16[i];
+        ASSERT(index < 32);
+        if (left == right)
+            index &= 15;
+        (index < 16 ? usesLeft : usesRight) = true;
+        indices[i] = index;
+    }
+    if (!usesLeft) {
+        left = right;
+        for (auto& index : indices)
+            index -= 16;
+    } else if (!usesRight)
+        right = left;
+    bool isUnary = left == right;
+
+    auto matches = [&](auto&& indexAt) {
+        for (unsigned i = 0; i < 16; ++i) {
+            if (indices[i] != indexAt(i))
+                return false;
+        }
+        return true;
+    };
+    // The register with the bytes 8 * i to 8 * i + 7 of both operands.
+    auto source = [&](unsigned i) {
+        FPRegisterID name = i < 2 ? left : right;
+        return i & 1 ? vectorHighHalf(name) : vectorLowHalf(name);
+    };
+    // The element that bytes firstByte and following of the pattern pick, if they pick a whole one.
+    auto wholeElement = [&](unsigned firstByte, unsigned bytes) -> std::optional<unsigned> {
+        unsigned first = indices[firstByte];
+        if (first % bytes)
+            return std::nullopt;
+        for (unsigned i = 1; i < bytes; ++i) {
+            if (indices[firstByte + i] != first + i)
+                return std::nullopt;
+        }
+        return first / bytes;
+    };
+
+    FPQuadRegisterID d = vectorRegister(dest);
+    FPQuadRegisterID l = vectorRegister(left);
+    FPQuadRegisterID r = vectorRegister(right);
+    FPRegisterID low = vectorLowHalf(dest);
+    FPRegisterID high = vectorHighHalf(dest);
+
+    if (matches([](unsigned i) { return i; })) {
+        moveVector(left, dest);
+        return true;
+    }
+
+    static constexpr SIMDLane narrowLanes[] = { SIMDLane::i8x16, SIMDLane::i16x8, SIMDLane::i32x4 };
+    for (SIMDLane lane : narrowLanes) {
+        unsigned bytes = elementByteSize(lane);
+        auto element = wholeElement(0, bytes);
+        if (element && matches([&](unsigned i) { return *element * bytes + i % bytes; })) {
+            m_assembler.vdup(lane, d, source(*element * bytes / 8), *element % (8 / bytes));
+            return true;
+        }
+    }
+
+    auto lowHalf = wholeElement(0, 8);
+    auto highHalf = wholeElement(8, 8);
+    if (lowHalf && highHalf) {
+        m_assembler.vmov(low, source(*lowHalf));
+        m_assembler.vmov(high, source(*highHalf));
+        return true;
+    }
+
+    for (unsigned groupBytes : { 2, 4, 8 }) {
+        for (SIMDLane lane : narrowLanes) {
+            unsigned bytes = elementByteSize(lane);
+            if (bytes >= groupBytes)
+                break;
+            if (!matches([&](unsigned i) { return i / groupBytes * groupBytes + groupBytes - bytes - i % groupBytes / bytes * bytes + i % bytes; }))
+                continue;
+            switch (groupBytes) {
+            case 2:
+                m_assembler.vrev16(lane, d, l);
+                return true;
+            case 4:
+                m_assembler.vrev32(lane, d, l);
+                return true;
+            case 8:
+                m_assembler.vrev64(lane, d, l);
+                return true;
+            }
+        }
+    }
+
+    unsigned firstByte = indices[0];
+    if (matches([&](unsigned i) { return (firstByte + i) % (isUnary ? 16 : 32); })) {
+        if (firstByte < 16)
+            m_assembler.vext(d, l, r, firstByte);
+        else
+            m_assembler.vext(d, r, l, firstByte - 16);
+        return true;
+    }
+
+    for (SIMDLane lane : narrowLanes) {
+        unsigned bytes = elementByteSize(lane);
+        unsigned bits = bytes * CHAR_BIT;
+        unsigned count = elementCount(lane);
+        unsigned rightOffset = isUnary ? 0 : count;
+        auto matchesElements = [&](auto&& elementAt) {
+            return matches([&](unsigned i) { return elementAt(i / bytes) * bytes + i % bytes; });
+        };
+        for (unsigned odd : { 0, 1 }) {
+            // Elements of the lower halves, or of the upper ones, in turns.
+            if (matchesElements([&](unsigned i) { return i / 2 + odd * count / 2 + (i % 2) * rightOffset; })) {
+                m_assembler.vmov(low, source(odd));
+                m_assembler.vmov(high, source((isUnary ? 0 : 2) + odd));
+                if (lane == SIMDLane::i32x4)
+                    m_assembler.vtrn32(low, high);
+                else
+                    m_assembler.vzip(lane, low, high);
+                return true;
+            }
+            // All even elements, or all odd ones.
+            if (matchesElements([&](unsigned i) { return i < count / 2 ? 2 * i + odd : 2 * i - count + odd + rightOffset; })) {
+                if (odd) {
+                    m_assembler.vshrn(lane, low, l, bits);
+                    m_assembler.vshrn(lane, high, r, bits);
+                } else {
+                    m_assembler.vmovn(lane, low, l);
+                    m_assembler.vmovn(lane, high, r);
+                }
+                return true;
+            }
+            // Even elements, or odd ones, of both in turns.
+            if (matchesElements([&](unsigned i) { return i / 2 * 2 + odd + (i % 2) * rightOffset; })) {
+                if (odd) {
+                    m_assembler.vmov(d, r);
+                    m_assembler.vsri(promotedLane(lane), d, l, bits);
+                } else {
+                    m_assembler.vmov(d, l);
+                    m_assembler.vsli(promotedLane(lane), d, r, bits);
+                }
+                return true;
+            }
+        }
+    }
+
+    // Any two elements of 32 bits for each half.
+    std::array<unsigned, 4> words;
+    for (unsigned i = 0; i < 4; ++i) {
+        auto word = wholeElement(4 * i, 4);
+        if (!word)
+            return false;
+        words[i] = *word;
+    }
+    auto makeHalf = [&](FPRegisterID half, unsigned first, unsigned second) {
+        FPRegisterID firstSource = source(first / 2);
+        FPRegisterID secondSource = source(second / 2);
+        bool firstIsOdd = first % 2;
+        bool secondIsOdd = second % 2;
+        if (first == second)
+            m_assembler.vdup(SIMDLane::i32x4, half, firstSource, firstIsOdd);
+        else if (!firstIsOdd && second == first + 1)
+            m_assembler.vmov(half, firstSource);
+        else if (firstSource == secondSource)
+            m_assembler.vrev64(SIMDLane::i32x4, half, firstSource);
+        else if (firstIsOdd && !secondIsOdd)
+            m_assembler.vext(half, firstSource, secondSource, 4);
+        else if (firstIsOdd) {
+            m_assembler.vmov(half, secondSource);
+            m_assembler.vsri(SIMDLane::i64x2, half, firstSource, 32);
+        } else {
+            FPRegisterID inserted = secondSource;
+            if (secondIsOdd) {
+                inserted = vectorLowHalf(scratch);
+                m_assembler.vdup(SIMDLane::i32x4, inserted, secondSource, 1);
+            }
+            m_assembler.vmov(half, firstSource);
+            m_assembler.vsli(SIMDLane::i64x2, half, inserted, 32);
+        }
+    };
+    makeHalf(low, words[0], words[1]);
+    makeHalf(high, words[2], words[3]);
+    return true;
+}
+
+// dest becomes 0 if the answer is 0, and something else if it is 1.
+void MacroAssemblerARMv7::reduceVectorAnyTrue(FPRegisterID input, RegisterID dest, FPRegisterID scratch)
+{
+    FPRegisterID bits = vectorLowHalf(scratch);
+    m_assembler.vorr(bits, vectorLowHalf(input), vectorHighHalf(input));
+    m_assembler.vpmax_i(SIMDSignMode::Unsigned, SIMDLane::i32x4, bits, bits, bits);
+    moveFloatTo32(bits, dest);
+}
+
+// The condition in which dest then compared with 0 means that the answer is 1.
+MacroAssemblerARMv7::ResultCondition MacroAssemblerARMv7::reduceVectorAllTrue(SIMDInfo info, FPRegisterID input, RegisterID dest, FPRegisterID scratch)
+{
+    FPRegisterID elements = vectorLowHalf(scratch);
+    FPRegisterID low = vectorLowHalf(input);
+    FPRegisterID high = vectorHighHalf(input);
+    switch (info.lane) {
+    case SIMDLane::i8x16:
+    case SIMDLane::i16x8:
+        // Two rounds leave four or two elements that are 0 if one of those they stand for is.
+        m_assembler.vpmin_i(SIMDSignMode::Unsigned, info.lane, elements, low, high);
+        m_assembler.vpmin_i(SIMDSignMode::Unsigned, info.lane, elements, elements, elements);
+        m_assembler.vceqz_i(info.lane, elements, elements);
+        moveFloatTo32(elements, dest);
+        return Zero;
+    case SIMDLane::i32x4:
+        m_assembler.vpmin_i(SIMDSignMode::Unsigned, SIMDLane::i32x4, elements, low, high);
+        break;
+    case SIMDLane::i64x2:
+        m_assembler.vpmax_i(SIMDSignMode::Unsigned, SIMDLane::i32x4, elements, low, high);
+        break;
+    default:
+        RELEASE_ASSERT_NOT_REACHED();
+    }
+    m_assembler.vpmin_i(SIMDSignMode::Unsigned, SIMDLane::i32x4, elements, elements, elements);
+    moveFloatTo32(elements, dest);
+    return NonZero;
+}
+
+void MacroAssemblerARMv7::vectorAnyTrue(FPRegisterID input, RegisterID dest, FPRegisterID scratch)
+{
+    reduceVectorAnyTrue(input, dest, scratch);
+    m_assembler.cmp(dest, ARMThumbImmediate::makeEncodedImm(0));
+    m_assembler.it(ARMv7Assembler::ConditionNE);
+    m_assembler.mov(dest, ARMThumbImmediate::makeEncodedImm(1));
+}
+
+void MacroAssemblerARMv7::vectorAllTrue(SIMDInfo info, FPRegisterID input, RegisterID dest, FPRegisterID scratch)
+{
+    if (reduceVectorAllTrue(info, input, dest, scratch) == Zero) {
+        m_assembler.clz(dest, dest); // 32 only for 0.
+        m_assembler.lsr(dest, dest, 5);
+        return;
+    }
+    m_assembler.cmp(dest, ARMThumbImmediate::makeEncodedImm(0));
+    m_assembler.it(ARMv7Assembler::ConditionNE);
+    m_assembler.mov(dest, ARMThumbImmediate::makeEncodedImm(1));
+}
+
+MacroAssemblerARMv7::Jump MacroAssemblerARMv7::branchVectorAnyTrue(ResultCondition cond, FPRegisterID input, FPRegisterID scratch)
+{
+    ASSERT(cond == Zero || cond == NonZero);
+    RegisterID dest = getCachedDataTempRegisterIDAndInvalidate();
+    reduceVectorAnyTrue(input, dest, scratch);
+    return branchTest32(cond, dest, dest);
+}
+
+MacroAssemblerARMv7::Jump MacroAssemblerARMv7::branchVectorAllTrue(ResultCondition cond, SIMDInfo info, FPRegisterID input, FPRegisterID scratch)
+{
+    ASSERT(cond == Zero || cond == NonZero);
+    RegisterID dest = getCachedDataTempRegisterIDAndInvalidate();
+    ResultCondition isTrue = reduceVectorAllTrue(info, input, dest, scratch);
+    return branchTest32(cond == NonZero ? isTrue : invert(isTrue), dest, dest);
+}
+
+void MacroAssemblerARMv7::vectorBitmask(SIMDInfo info, FPRegisterID input, RegisterID dest, FPRegisterID scratch)
+{
+    // Each step adds the bits of every second group to those of the group below, until the lowest byte holds them all.
+    FPRegisterID bits = vectorLowHalf(scratch);
+    auto fold = [&](SIMDLane lane, unsigned shift) { m_assembler.vsra(SIMDSignMode::Unsigned, lane, bits, bits, shift); };
+    switch (info.lane) {
+    case SIMDLane::i8x16: {
+        FPQuadRegisterID all = vectorRegister(scratch);
+        m_assembler.vshr(SIMDSignMode::Unsigned, SIMDLane::i8x16, all, vectorRegister(input), 7);
+        m_assembler.vsra(SIMDSignMode::Unsigned, SIMDLane::i16x8, all, all, 7);
+        m_assembler.vsra(SIMDSignMode::Unsigned, SIMDLane::i32x4, all, all, 14);
+        m_assembler.vsra(SIMDSignMode::Unsigned, SIMDLane::i64x2, all, all, 28);
+        m_assembler.vzip(SIMDLane::i8x16, bits, vectorHighHalf(scratch));
+        m_assembler.vmovFromElement(SIMDSignMode::Unsigned, SIMDLane::i16x8, dest, bits, 0);
+        return;
+    }
+    case SIMDLane::i16x8:
+        m_assembler.vshrn(SIMDLane::i8x16, bits, vectorRegister(input), 8);
+        m_assembler.vshr(SIMDSignMode::Unsigned, SIMDLane::i8x16, bits, bits, 7);
+        fold(SIMDLane::i16x8, 7);
+        fold(SIMDLane::i32x4, 14);
+        fold(SIMDLane::i64x2, 28);
+        m_assembler.vmovFromElement(SIMDSignMode::Unsigned, SIMDLane::i8x16, dest, bits, 0);
+        return;
+    case SIMDLane::i32x4:
+        m_assembler.vshrn(SIMDLane::i16x8, bits, vectorRegister(input), 16);
+        m_assembler.vshr(SIMDSignMode::Unsigned, SIMDLane::i16x8, bits, bits, 15);
+        fold(SIMDLane::i32x4, 15);
+        fold(SIMDLane::i64x2, 30);
+        m_assembler.vmovFromElement(SIMDSignMode::Unsigned, SIMDLane::i8x16, dest, bits, 0);
+        return;
+    case SIMDLane::i64x2:
+        m_assembler.vshrn(SIMDLane::i32x4, bits, vectorRegister(input), 32);
+        m_assembler.vshr(SIMDSignMode::Unsigned, SIMDLane::i32x4, bits, bits, 31);
+        fold(SIMDLane::i64x2, 31);
+        moveFloatTo32(bits, dest);
+        return;
+    default:
+        RELEASE_ASSERT_NOT_REACHED();
+    }
+}
+
+#endif // CPU(ARM_NEON)
+
 } // namespace JSC
 
 #endif // ENABLE(ASSEMBLER) && CPU(ARM_THUMB2)
