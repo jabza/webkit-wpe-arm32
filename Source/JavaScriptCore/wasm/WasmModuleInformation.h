@@ -145,7 +145,7 @@ struct ModuleInformation final : public ThreadSafeRefCounted<ModuleInformation> 
             return false;
         if (Options::forceAllFunctionsToUseSIMD())
             return true;
-        ASSERT(Options::useWasmIPInt());
+        ASSERT(Options::useWasmIPInt() || isARM_THUMB2());
 
         return functions[index].usesSIMD;
     }

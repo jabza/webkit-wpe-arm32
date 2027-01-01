@@ -855,6 +855,11 @@
 #define ENABLE_WEBASSEMBLY 1
 #endif
 
+/* SIMD needs a tier that compiles it: everything that B3 is built for has one, and so has 32-bit ARM's BBQ, if there is NEON. */
+#if !defined(ENABLE_WEBASSEMBLY_SIMD) && ENABLE(WEBASSEMBLY) && (ENABLE(B3_JIT) || (ENABLE(WEBASSEMBLY_BBQJIT) && CPU(ARM_NEON)))
+#define ENABLE_WEBASSEMBLY_SIMD 1
+#endif
+
 /* WebAssembly Debugger - GDB Remote Protocol debugging for WebAssembly.
  * Restricted to macOS only. Supports JSC shell TCP socket mode and WebKit RWI integration. */
 #if !defined(ENABLE_WEBASSEMBLY_DEBUGGER) && PLATFORM(MAC) && ENABLE(WEBASSEMBLY)

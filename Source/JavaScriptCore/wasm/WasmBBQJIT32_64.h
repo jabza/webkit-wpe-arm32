@@ -214,6 +214,53 @@ void BBQJIT::emitModOrDiv(Value& lhs, Location lhsLocation, Value& rhs, Location
 
 #define PREPARE_FOR_SHIFT
 
+#if ENABLE(WEBASSEMBLY_SIMD)
+// The same for vectors. Their places on the stack are only aligned to 8 bytes, so one can lie across two others or across its own target,
+// and cover two doubles. Then all vectors go as two doubles each, those in registers too, and no move waits for two others.
+template<size_t N, typename OverflowHandler>
+void BBQJIT::splitVectorsIfTheyOverlapByHalf(Vector<Value, N, OverflowHandler>& srcVector, Vector<Location, N, OverflowHandler>& dstVector)
+{
+    size_t size = srcVector.size();
+    auto isVector = [&](size_t i) {
+        return !srcVector[i].isConst() && srcVector[i].type() == TypeKind::V128;
+    };
+    auto overlapByHalf = [&] {
+        for (size_t i = 0; i < size; ++i) {
+            Location src = locationOf(srcVector[i]);
+            if (!src.isStack())
+                continue;
+            for (size_t j = 0; j < size; ++j) {
+                if (!dstVector[j].isStack() || (!isVector(i) && !isVector(j)))
+                    continue;
+                if (src == dstVector[j] && isVector(i) && isVector(j))
+                    continue;
+                if (Location::rangesOverlap(src, srcVector[i].size(), dstVector[j], srcVector[j].size()))
+                    return true;
+            }
+        }
+        return false;
+    };
+    if (!overlapByHalf())
+        return;
+
+    auto half = [](Location location, bool high) {
+        if (location.isFPR())
+            return Location::fromFPR(high ? MacroAssembler::vectorHighHalf(location.asFPR()) : MacroAssembler::vectorLowHalf(location.asFPR()));
+        return Location::fromStack(location.asStackOffset() + (high ? static_cast<int32_t>(sizeof(double)) : 0));
+    };
+    for (size_t i = 0; i < size; ++i) {
+        if (!isVector(i))
+            continue;
+        Location src = locationOf(srcVector[i]);
+        Location dst = dstVector[i];
+        srcVector[i] = Value::pinned(TypeKind::F64, half(src, false));
+        dstVector[i] = half(dst, false);
+        srcVector.append(Value::pinned(TypeKind::F64, half(src, true)));
+        dstVector.append(half(dst, true));
+    }
+}
+#endif
+
 template<size_t N, typename OverflowHandler>
 void BBQJIT::emitShuffleMove(Vector<Value, N, OverflowHandler>& srcVector, Vector<Location, N, OverflowHandler>& dstVector, Vector<ShuffleStatus, N, OverflowHandler>& statusVector, unsigned index)
 {
@@ -263,7 +310,17 @@ void BBQJIT::emitShuffleMove(Vector<Value, N, OverflowHandler>& srcVector, Vecto
             }
         }
     }
-    emitMove(srcVector[index], dst);
+    Value src = srcVector[index];
+    auto isParkedAsideOfVector = [&](Value value) {
+        return !value.isConst() && (value.type() == TypeKind::V128 || src.type() == TypeKind::V128) && locationOf(value) == Location::fromFPR(wasmScratchFPR);
+    };
+    if (!src.isConst() && (src.type() == TypeKind::F64 || src.type() == TypeKind::V128) && locationOf(src).isMemory() && dst.isMemory() && std::ranges::any_of(srcVector, isParkedAsideOfVector)) {
+        // From memory to memory a vector goes by way of wasmScratchFPR and a double by way of fpTempRegister, which is the upper half of
+        // wasmScratchFPR as a vector. Here a value waits in there.
+        for (uint32_t offset = 0; offset < src.size(); offset += sizeof(int32_t))
+            m_jit.transfer32(locationOf(src).asAddress().withOffset(offset), dst.asAddress().withOffset(offset));
+    } else
+        emitMove(src, dst);
     statusVector[index] = ShuffleStatus::Moved;
 }
 

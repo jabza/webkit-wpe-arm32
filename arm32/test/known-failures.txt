@@ -9,16 +9,6 @@ stress/finalization-registry-dead-token-key-is-pruned.js
 # The DFG compiles a function 3 times and the test allows 2. 64-bit does the same with these options; with its own the test passes
 stress/for-of-const-closure-captured-tier-up.js eager
 
-# SIMD, which 32-bit doesn't have
-wasm/extended-const/extended-const.js
-wasm/gc/struct-new-default-v128.js
-wasm/ipint-tests/ipint-test-simd-i32-params.js
-wasm/ipint-tests/ipint-test-simd-memory.js
-wasm/ipint-tests/ipint-test-simd-multi-byte-leb.js
-wasm/ipint-tests/ipint-test-simd.js
-wasm/stress/inline-wasm-simd-into-non-simd.js
-wasm/stress/ipint-multimem-oob.js
-wasm/stress/simd-multimemory.js
 
 # Want more address space than 32 bits have. 2.52 the same
 wasm/js-api/memory-toResizableBuffer.js

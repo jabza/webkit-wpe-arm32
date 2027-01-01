@@ -535,6 +535,9 @@ if WEBASSEMBLY_BBQJIT
 if not ARMv7
     ipintReloadMemory(t2)
     push memoryBase, boundsCheckingSize
+elsif WEBASSEMBLY_SIMD
+    # BBQ passes v128s in these. See MacroAssemblerARMv7::vectorRegister.
+    emit "vpush {d16-d31}"
 end
 
     move cfr, a1
@@ -543,6 +546,8 @@ end
 
 if not ARMv7
     pop boundsCheckingSize, memoryBase
+elsif WEBASSEMBLY_SIMD
+    emit "vpop {d16-d31}"
 end
 
     restoreWasmArgumentRegisters()

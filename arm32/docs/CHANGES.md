@@ -80,3 +80,10 @@ We'd like a second pair of eyes on these:
 ARM Thumb-2 uses WebKit's JSPI preference. `JSC_useJSPI=0` disables it in
 the shell. The 32-bit per-VM budget for suspended stacks defaults to 16 MiB
 (`maxEvacuatedStackUsage`). See [JSPI](JSPI.md) and [tests](TESTS.md#jspi-on-arm32).
+
+### Fixed-width Wasm SIMD
+
+The ARM32 JSC and WPE preference defaults stay off pending hardware
+measurements. Use `JSC_useWasmSIMD=1` for opt-in JSC shell tests.
+Relaxed SIMD remains off. See [SIMD](SIMD.md) and
+[combined tests](TESTS.md#simd-and-jspi-together).
