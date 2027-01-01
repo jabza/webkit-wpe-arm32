@@ -64,7 +64,7 @@ EvacuatedStackSlice::~EvacuatedStackSlice()
     m_vm->evacuatedStackBudgetUsed -= memoryCost() + estimatedOverhead;
     m_vm->evacuatedStackBytes -= memoryCost();
     if (!m_vm->evacuatedStackBytes)
-        m_vm->nextEvacuatedStackCollection = { };
+        m_vm->lastFailedEvacuatedStackCollectionVersion = std::nullopt;
     m_vm->evacuatedStackBytesReported = std::min(m_vm->evacuatedStackBytesReported, m_vm->evacuatedStackBytes);
 }
 
@@ -83,12 +83,13 @@ bool EvacuatedStackReservation::resize(size_t bytes)
     };
     if (!fits()) [[unlikely]] {
         // A collection can recover abandoned suspensions, but never active
-        // reservations. Don't collect on every retry while the budget is full.
-        if (!m_vm.evacuatedStackBytes || ApproximateTime::now() < m_vm.nextEvacuatedStackCollection)
+        // reservations. Retry a fruitless collection only after the microtask
+        // checkpoint, when a new job may have dropped the last references.
+        if (!m_vm.evacuatedStackBytes || m_vm.lastFailedEvacuatedStackCollectionVersion == m_vm.currentWeakRefVersion())
             return false;
         m_vm.heap.collectNow(Sync, CollectionScope::Full);
         if (!fits()) {
-            m_vm.nextEvacuatedStackCollection = ApproximateTime::now() + 1_s;
+            m_vm.lastFailedEvacuatedStackCollectionVersion = m_vm.currentWeakRefVersion();
             return false;
         }
     }
