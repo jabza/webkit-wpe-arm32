@@ -359,6 +359,9 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
         propertiesBuilder.append("]}"_s);
         auto properties = propertiesBuilder.toString();
         gst_encoding_profile_set_element_properties(GST_ENCODING_PROFILE(profile.get()), gst_structure_from_string(properties.ascii().data(), nullptr));
+    } else if (containerType.endsWith("webm"_s)) {
+        // The pipeline runs on the system clock from base time 0, so without this a recording starts at the hours the computer has been on.
+        gst_encoding_profile_set_element_properties(GST_ENCODING_PROFILE(profile.get()), gst_structure_from_string("element-properties-map, map={[webmmux,offset-to-zero=true]}", nullptr));
     }
 
     auto codecs = contentType.codecs();
