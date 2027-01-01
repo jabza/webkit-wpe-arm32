@@ -2300,6 +2300,8 @@ private:
 
     enum class RotI64HelperOp { Left, Right };
     void rotI64Helper(RotI64HelperOp op, Location lhsLocation, Location rhsLocation, Location resultLocation);
+    template<typename Functor>
+    void withScratchesForShiftI64(Location lhsLocation, Location rhsLocation, Location resultLocation, const Functor&);
 
     bool canTierUpToOMG() const;
 
