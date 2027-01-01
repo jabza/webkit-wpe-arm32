@@ -235,13 +235,11 @@ void WebProcess::platformInitializeWebProcess(WebProcessCreationParameters& para
             if (!implementationLibraryName.isNull() && implementationLibraryName.data()[0] != '\0')
                 wpe_loader_init(parameters.implementationLibraryName.data());
             PlatformDisplay::setSharedDisplay(PlatformDisplayLibWPE::create(parameters.hostClientFileDescriptor.release()));
-        } else
-            initializePlatformDisplayIfNeeded();
+        }
+        // With WPEPlatform OpenGL is started by DrawingAreaCoordinatedGraphics::updatePreferences(),
+        // and only when the settings want it, so pages can be drawn where there is no OpenGL.
     }
-#else
-    initializePlatformDisplayIfNeeded();
 #endif
-    initializeVulkanIfNeeded();
 #endif // PLATFORM(WPE)
 
     m_availableInputDevices = parameters.availableInputDevices;
