@@ -31,9 +31,11 @@
 #include "CallFrame.h"
 #include "JSCConfig.h"
 #include "JSPIContext.h"
+#include "LLIntPCRanges.h"
 #include "NativeCallee.h"
 #include "WasmCallee.h"
 
+#include <wtf/CryptographicallyRandomNumber.h>
 #include <wtf/StringPrintStream.h>
 #include <wtf/text/MakeString.h>
 
@@ -52,6 +54,80 @@ std::unique_ptr<EvacuatedStackSlice> EvacuatedStackSlice::create(std::span<Regis
 }
 
 WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+
+#if USE(JSVALUE32_64)
+
+EvacuatedStackSlice::~EvacuatedStackSlice()
+{
+    if (!m_vm)
+        return;
+    m_vm->evacuatedStackBytes -= memoryCost();
+    m_vm->evacuatedStackBytesReported = std::min(m_vm->evacuatedStackBytesReported, m_vm->evacuatedStackBytes);
+}
+
+void EvacuatedStackSlice::accountIn(VM& vm)
+{
+    ASSERT(!m_vm);
+    m_vm = &vm;
+    vm.evacuatedStackBytes += memoryCost();
+}
+
+bool EvacuatedStackSlice::canEvacuate(VM& vm, size_t stackBytes)
+{
+    auto fits = [&] {
+        return vm.evacuatedStackBytes + stackBytes + estimatedOverhead <= Options::maxEvacuatedStackUsage();
+    };
+    if (fits()) [[likely]]
+        return true;
+    // Nothing tells us when a suspended call becomes garbage. So look for some before refusing a call, each time.
+    vm.heap.collectNow(Sync, CollectionScope::Full);
+    return fits();
+}
+
+// 32-bit ARM can't sign return addresses. These checks take that place: they end the process if a slice was overwritten, mixed up
+// or used twice. They don't stop an attacker who can already read this process, and so the secret.
+void EvacuatedStackSlice::checkFrames()
+{
+    auto isWasmPC = [](const void* taggedPC) {
+        void* pc = removeCodePtrTag(const_cast<void*>(taggedPC));
+        return isJITPC(pc) || LLInt::isWasmIPIntPC(pc);
+    };
+    RELEASE_ASSERT(isWasmPC(m_entryPC));
+    unsigned end = 0;
+    for (unsigned i = 0; i < m_frameOffsets.size(); ++i) {
+        unsigned offset = m_frameOffsets[i];
+        RELEASE_ASSERT(offset >= end && offset < size() && size() - offset >= CallFrame::headerSizeInRegisters);
+        end = offset + CallerFrameAndPC::sizeInRegisters;
+        SUPPRESS_MEMORY_UNSAFE_CAST
+        auto* frameRecord = reinterpret_cast<CallerFrameAndPC*>(slots().data() + offset);
+        bool returnsToSentinelFrame = i == m_frameOffsets.size() - 1;
+        RELEASE_ASSERT(returnsToSentinelFrame || isWasmPC(frameRecord->returnPC));
+    }
+}
+
+unsigned EvacuatedStackSlice::computeSeal()
+{
+    static const unsigned secret = cryptographicallyRandomNumber<unsigned>();
+    unsigned seal = secret;
+    auto add = [&](uintptr_t value) {
+        seal = (std::rotl(seal, 5) ^ static_cast<unsigned>(value)) * 0x9E3779B1u;
+    };
+    add(reinterpret_cast<uintptr_t>(this));
+    add(size());
+    add(reinterpret_cast<uintptr_t>(m_entryPC));
+    for (unsigned offset : m_frameOffsets) {
+        add(offset);
+        SUPPRESS_MEMORY_UNSAFE_CAST
+        auto* frame = reinterpret_cast<CallFrame*>(slots().data() + offset);
+        add(reinterpret_cast<uintptr_t>(frame->rawReturnPC()));
+        add(frame->registers()[static_cast<int>(CallFrameSlot::codeBlock)].unboxedInt32()); // the instance
+        add(frame->registers()[static_cast<int>(CallFrameSlot::callee)].unboxedInt32());
+    }
+    add(secret);
+    return seal | 1; // 0 is the seal of a used slice.
+}
+
+#endif // USE(JSVALUE32_64)
 
 EvacuatedStackSlice::EvacuatedStackSlice(std::span<Register> stackSpan, Vector<unsigned>&& frameOffsets, const CallFrame* frameToReturnFromForEntry)
     : Base(stackSpan.size())
@@ -72,11 +148,23 @@ EvacuatedStackSlice::EvacuatedStackSlice(std::span<Register> stackSpan, Vector<u
     SUPPRESS_MEMORY_UNSAFE_CAST
     auto* entryOriginalDiscriminator = reinterpret_cast<const void*>(reinterpret_cast<const CallerFrameAndPC*>(frameToReturnFromForEntry) + 1);
     m_entryPC = relocateReturnPC(const_cast<void*>(m_entryPC), entryOriginalDiscriminator, saltedDiscriminator(this));
+
+#if USE(JSVALUE32_64)
+    checkFrames();
+    m_seal = computeSeal();
+#endif
 }
 
 CallFrame* EvacuatedStackSlice::implant(Register* base, CallFrame* lastFrame)
 {
-    ASSERT(isStackAligned(lastFrame));
+    // The end of a frame record is what's aligned. On 64-bit that's the same as its beginning.
+    ASSERT(isStackAligned(lastFrame->registers() + CallerFrameAndPC::sizeInRegisters));
+#if USE(JSVALUE32_64)
+    RELEASE_ASSERT(isStackAligned(base));
+    RELEASE_ASSERT(m_seal == computeSeal());
+    checkFrames();
+    m_seal = 0;
+#endif
 
     // Copy the captured stack data onto the new stack.
     memcpySpan(std::span<Register>(base, size()), slots());
@@ -101,7 +189,7 @@ CallFrame* EvacuatedStackSlice::implant(Register* base, CallFrame* lastFrame)
         }
 
         lastFrame = static_cast<CallFrame*>(static_cast<void*>(frameRecord));
-        ASSERT(isStackAligned(lastFrame));
+        ASSERT(isStackAligned(lastFrame->registers() + CallerFrameAndPC::sizeInRegisters));
         isReturnToSentinelFrame = false;
     }
 
@@ -374,7 +462,7 @@ IterationStatus SlabSlicer::step(VM& vm, StackVisitor& visitor)
                 m_state = State::ScannedJSToWasm;
                 break;
             }
-            default: {
+            case Wasm::CompilationMode::WasmBuiltinMode: {
                 setErrorMessageWithCompilationMode("unrecognized type of Wasm frame: "_s, *compilationMode);
                 m_state = State::Failure;
             }

@@ -56,6 +56,20 @@ public:
 
     static std::unique_ptr<EvacuatedStackSlice> create(std::span<Register> stackSpan, Vector<unsigned>&& frameOffsets, const CallFrame* frametoReturnFromForEntry);
 
+#if USE(JSVALUE32_64)
+    ~EvacuatedStackSlice();
+
+    // Besides its stack a suspended call costs its PinballCompletion, two handlers, promises and closures.
+    static constexpr size_t estimatedOverhead = 1 * KB;
+    size_t memoryCost() const { return size() * sizeof(Register) + estimatedOverhead; }
+
+    // Counts this slice in VM::evacuatedStackBytes until it's destroyed.
+    void accountIn(VM&);
+
+    // Whether this much more stack keeps the VM within Options::maxEvacuatedStackUsage(). May collect garbage.
+    static bool canEvacuate(VM&, size_t stackBytes);
+#endif
+
     std::span<Register> slots();
 
     // Offsets of frame records in the trailing array data, in units of Register size.
@@ -80,8 +94,17 @@ private:
 
     EvacuatedStackSlice(std::span<Register> stackSpan, Vector<unsigned>&& frameOffsets, const CallFrame* frameToReturnFromForEntry);
 
+#if USE(JSVALUE32_64)
+    void checkFrames();
+    unsigned computeSeal();
+#endif
+
     Vector<unsigned> m_frameOffsets;
     const void* m_entryPC;
+#if USE(JSVALUE32_64)
+    VM* m_vm { nullptr };
+    unsigned m_seal { 0 };
+#endif
 };
 
 WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN

@@ -55,6 +55,16 @@ PinballCompletion* PinballCompletion::create(VM& vm, Vector<std::unique_ptr<Evac
     Structure* structure = vm.pinballCompletionStructure.get();
     auto* instance = new (NotNull, allocateCell<PinballCompletion>(vm)) PinballCompletion(vm, structure, WTF::move(slices), calleeSaves, resultPromise);
     instance->finishCreation(vm);
+#if USE(JSVALUE32_64)
+    for (auto& slice : instance->m_slices)
+        slice->accountIn(vm);
+    // Most calls soon go on and free their stack themselves. Only a growing number of them is news for the collector.
+    constexpr size_t worthReporting = 1 * MB;
+    if (size_t growth = vm.evacuatedStackBytes - vm.evacuatedStackBytesReported; growth >= worthReporting) {
+        vm.evacuatedStackBytesReported = vm.evacuatedStackBytes;
+        vm.heap.reportExtraMemoryAllocated(instance, growth);
+    }
+#endif
     return instance;
 }
 
@@ -103,6 +113,14 @@ void PinballCompletion::visitChildrenImpl(JSCell* cell, Visitor& visitor)
     Base::visitChildren(thisObject, visitor);
 
     visitor.append(thisObject->m_resultPromise);
+#if USE(JSVALUE32_64)
+    // m_slices can be read here because 32-bit never marks while the mutator runs.
+    ASSERT(!Options::useConcurrentGC());
+    size_t memoryCost = 0;
+    for (auto& slice : thisObject->m_slices)
+        memoryCost += slice->memoryCost();
+    visitor.reportExtraMemoryVisited(memoryCost);
+#endif
     // Evacuated stack slices and callee saves are conservatively scanned by the "Pbc"
     // constraint in Heap::addCoreConstraints() when this cell is marked.
 }
@@ -154,7 +172,7 @@ void pinballHandlerInitContextForFulfill(JSGlobalObject* globalObject, CallFrame
 {
     ASSERT(callFrame->argumentCount() == 1);
     new (context) PinballHandlerContext(globalObject, callFrame);
-    context->arguments[0] = JSValue::encode(callFrame->argument(0));
+    context->setFirstArgument(callFrame->argument(0));
 }
 
 void pinballHandlerInitContextForReject(JSGlobalObject* globalObject, CallFrame* callFrame, PinballHandlerContext* context)
@@ -198,7 +216,7 @@ UCPURegister pinballHandlerFulfillFunctionContinue(PinballHandlerContext* contex
         // Computation was suspended again; the remainder of this completion should be added to the new one.
         jspiContext.completion->assimilate(pinball);
         jspiContext.deactivate(vm);
-        context->arguments[0] = JSValue::encode(jsUndefined());
+        context->setFirstArgument(jsUndefined());
         context->~PinballHandlerContext(); // context is in asm caller frame data, we destruct it from here
         return 0;
     }
@@ -213,14 +231,14 @@ UCPURegister pinballHandlerFulfillFunctionContinue(PinballHandlerContext* contex
 
     JSPromise* resultPromise = pinball->resultPromise();
     if (!scope.exception()) {
-        JSValue arg = JSValue::decode(context->arguments[0]);
+        JSValue arg = context->firstArgument();
         resultPromise->resolve(context->globalObject, vm, arg);
     } else {
         resultPromise->reject(vm, scope.exception());
         scope.clearException();
     }
 
-    context->arguments[0] = JSValue::encode(jsNull());
+    context->setFirstArgument(jsNull());
     context->~PinballHandlerContext();
     return 0;
 }
@@ -240,7 +258,7 @@ void pinballHandlerFinishReject(PinballHandlerContext* context)
 
         jspiContext.completion->assimilate(pinball);
         jspiContext.deactivate(vm);
-        context->arguments[0] = JSValue::encode(jsUndefined());
+        context->setFirstArgument(jsUndefined());
         context->~PinballHandlerContext(); // context is in asm caller frame data, we destruct it from here
         return;
     }
@@ -252,14 +270,14 @@ void pinballHandlerFinishReject(PinballHandlerContext* context)
 
 
     if (!scope.exception()) {
-        JSValue arg = JSValue::decode(context->arguments[0]);
+        JSValue arg = context->firstArgument();
         resultPromise->resolve(context->globalObject, vm, arg);
     } else {
         resultPromise->reject(vm, scope.exception());
         scope.clearException();
     }
 
-    context->arguments[0] = JSValue::encode(jsNull());
+    context->setFirstArgument(jsNull());
     context->~PinballHandlerContext();
 }
 

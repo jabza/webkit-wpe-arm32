@@ -112,6 +112,15 @@ void* runWebAssemblySuspendingFunction(JSGlobalObject* globalObject, CallFrame* 
         return { };
     }
 
+#if USE(JSVALUE32_64)
+    // All of the stack up to the promising function is going to be evacuated. Refuse it before the wrapped function has run.
+    size_t stackBytes = reinterpret_cast<uintptr_t>(context->limitFrame) - reinterpret_cast<uintptr_t>(callFrame);
+    if (!EvacuatedStackSlice::canEvacuate(vm, stackBytes)) [[unlikely]] {
+        throwRangeError(globalObject, scope, "Too many suspended WebAssembly calls"_s);
+        return { };
+    }
+#endif
+
     CPURegister* vmEntryFrameCalleeSaves = vmEntryRecord(vm.topEntryFrame)->calleeSaveRegistersBuffer;
     memcpySpan(unsafeMakeSpan(vmEntryFrameCalleeSaves, NUMBER_OF_CALLEE_SAVES_REGISTERS), unsafeMakeSpan(originalCalleeSaves, NUMBER_OF_CALLEE_SAVES_REGISTERS));
 

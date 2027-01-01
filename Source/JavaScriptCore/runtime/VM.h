@@ -395,6 +395,11 @@ public:
     EntryFrame* topEntryFrame { nullptr };
     void* maybeReturnPC { nullptr };
     JSPIContext* topJSPIContext { nullptr };
+#if USE(JSVALUE32_64)
+    // The stacks of all calls suspended by JSPI. Here and not in the heap, as the last of them are destroyed with the heap.
+    size_t evacuatedStackBytes { 0 };
+    size_t evacuatedStackBytesReported { 0 };
+#endif
 private:
 
     struct EntryScopeServicesBits {
