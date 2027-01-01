@@ -26,6 +26,7 @@ Each project builds its own copy of the one engine, and writes its line here.
 | Project | Chip | Kernel | C library | Graphics driver |
 |---|---|---|---|---|
 | OX62 | Cortex-A7, Mali-400 | Linux 6.18 | glibc | Mesa's Lima |
+| OpenFlip | Snapdragon 205 (MSM8905), Cortex-A7, Adreno 304 | Linux 6.18.71 | glibc | Software rendering with shared memory by default. Mesa 26.2.8 Freedreno (FD304) is experimental and untested on the phone. |
 
 ## Processors
 

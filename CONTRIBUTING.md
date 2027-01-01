@@ -24,8 +24,11 @@ Look here before you start. Each project writes its own lines and takes them out
 | SIMD and JSPI for WebAssembly | OX62 |
 | Drawing on a Mali-400 | OX62 |
 | The H.264 decoder without a copy | OX62 |
+| Adreno 304 rendering with Freedreno, DMA-BUF import and software fallback | OpenFlip |
+| Browser memory pressure and recovery on the 512 MiB Snapdragon 205 | OpenFlip |
+| Qualcomm V4L2 decoder discovery and low-resolution playback on MSM8905 | OpenFlip |
 
-Free to take: Adreno 300, a Cortex-A53 in 32-bit mode, chips with less than 512 MB, and anything you can test on a real chip.
+Free to take: other Adreno 3xx chips, a Cortex-A53 in 32-bit mode, chips with less than 512 MB, and anything you can test on a real chip.
 
 ## Which state to build a product from
 
