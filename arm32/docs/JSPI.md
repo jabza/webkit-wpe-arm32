@@ -1,5 +1,20 @@
 # JSPI on 32-bit ARM
 
+## Implementation update from OpenFlip
+
+The 32-bit VM reserves the stack budget before calling a suspending import.
+A nested call sees that reservation. The final cost includes the frame index
+capacity and per-slice allowance. A request larger than the cap fails without
+collecting. An unsuccessful collection is remembered until the next job
+checkpoint so repeated refusals in the same job stay cheap. A one-second
+delay incorrectly blocked legitimate reuse after abandoned waits.
+
+The 16 MiB cap is per VM and configurable with `maxEvacuatedStackUsage`.
+`useJSPI=false` hides both WebAssembly promise integration functions.
+See [ARM shell results and remaining device tests](TESTS.md#jspi-on-arm32).
+
+## Original design
+
 **Written before the code, as its design.** Where the two differ, the code is right. The line numbers are those of 2.54.6, and the tools it names (`draft/…`, `hard/…`, `asy/…`) aren't in this repository.
 
 **It can be done, and it is small:** about 120 changed lines of WebKit's assembler and 175 of C++ (`draft/asm.patch`, `draft/cpp.patch`; on 64-bit
