@@ -1,0 +1,257 @@
+opcode	operation	NEON (Qd result, Qa Qb Qc operands, Sb a number in d0-d7, r5 address)	instructions	bytes	A7 cycles until the next instruction can start (measured table)	A7 cycles until the result is there (measured table)	A7 cycles, GCC's table	scratch	where the idea is from	remarks
+0x00	v128.load	vld1.8 {Qd.lo,Qd.hi}, [r5]	1	4	2	4	2	-	VLD1.8: any address (VLDR wants 4)	address checked and in r5: the check is 5 instructions more
+0x01	v128.load8x8_s	vld1.8 {Qd.lo}, [r5]; vmovl.s8 Qd, Qd.lo	2	8	6	8	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x02	v128.load8x8_u	vld1.8 {Qd.lo}, [r5]; vmovl.u8 Qd, Qd.lo	2	8	6	8	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x03	v128.load16x4_s	vld1.8 {Qd.lo}, [r5]; vmovl.s16 Qd, Qd.lo	2	8	6	8	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x04	v128.load16x4_u	vld1.8 {Qd.lo}, [r5]; vmovl.u16 Qd, Qd.lo	2	8	6	8	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x05	v128.load32x2_s	vld1.8 {Qd.lo}, [r5]; vmovl.s32 Qd, Qd.lo	2	8	6	8	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x06	v128.load32x2_u	vld1.8 {Qd.lo}, [r5]; vmovl.u32 Qd, Qd.lo	2	8	6	8	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x07	v128.load8_splat	vld1.8 {Qd.lo[],Qd.hi[]}, [r5]	1	4	2	4	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x08	v128.load16_splat	vld1.16 {Qd.lo[],Qd.hi[]}, [r5]	1	4	2	4	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x09	v128.load32_splat	vld1.32 {Qd.lo[],Qd.hi[]}, [r5]	1	4	2	4	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x0a	v128.load64_splat	vld1.8 {Qd.lo}, [r5]; vmov Qd.hi, Qd.lo	2	8	5	7	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x0b	v128.store	vst1.8 {Qa.lo,Qa.hi}, [r5]	1	4	2	2	2	-	VST1.8: any address	address checked and in r5: the check is 5 instructions more
+0x0c	v128.const	movw r5, #:lower16:@0; movt r5, #:upper16:@0; vld1.64 {Qd.lo,Qd.hi}, [r5]	3	12	5	7	5	-	own: a table beside the code (V8 builds it out of 4 moves)	general case; what one VMOV or VMVN can make: 1 instruction; the same 32 bits four times: 3 (MOVW, MOVT, VDUP)
+0x0d	i8x16.shuffle	movw r5, #:lower16:@0; movt r5, #:upper16:@0; vld1.64 {d14,d15}, [r5]!; vtbl.8 Qd.lo, {Qa.lo,Qa.hi}, d14; vtbl.8 Qd.hi, {Qa.lo,Qa.hi}, d15; vld1.64 {d14,d15}, [r5]; vtbx.8 Qd.lo, {Qc.lo,Qc.hi}, d14; vtbx.8 Qd.hi, {Qc.lo,Qc.hi}, d15	8	32	19	20	19	q7,r5	own: two operands that aren't neighbours through VTBL and VTBX (V8 copies both to q14 and q15); patterns as V8's simd-shuffle and WebKit's SIMDShuffle.h	the general case; known patterns need no table: VTBL, neighbours: 5 instructions, 13 cycles; VEXT: 1 instructions, 2 cycles; VZIP: 3 instructions, 6 cycles; VTBL, one operand: 5 instructions, 11 cycles
+0x0e	i8x16.swizzle	vtbl.8 Qd.lo, {Qa.lo,Qa.hi}, Qb.lo; vtbl.8 Qd.hi, {Qa.lo,Qa.hi}, Qb.hi	2	8	4	5	4	-	V8: VTBL gives 0 outside the table, as the rules want	
+0x0f	i8x16.splat	vdup.8 Qd, r0	1	4	1	4	1	-	one instruction	
+0x10	i16x8.splat	vdup.16 Qd, r0	1	4	1	4	1	-	one instruction	
+0x11	i32x4.splat	vdup.32 Qd, r0	1	4	1	4	1	-	one instruction	
+0x12	i64x2.splat	vmov Qd.lo, r0, r1; vmov Qd.hi, Qd.lo	2	8	5	7	6	-	two instructions	
+0x13	f32x4.splat	vdup.32 Qd, Sb[0]	1	4	2	4	2	-	one instruction	
+0x14	f64x2.splat	vmov Qd.lo, Sb; vmov Qd.hi, Sb	2	8	2	4	4	-	two instructions	
+0x15	i8x16.extract_lane_s	vmov.s8 r0, Qa.lo[1]	1	4	1	2	1	-	one instruction	
+0x16	i8x16.extract_lane_u	vmov.u8 r0, Qa.lo[1]	1	4	1	2	1	-	one instruction	
+0x17	i8x16.replace_lane	vmov.8 Qd.lo[1], r0	1	4	1	4	1	-	copy only if the register isn't free	
+0x18	i16x8.extract_lane_s	vmov.s16 r0, Qa.lo[1]	1	4	1	2	1	-	one instruction	
+0x19	i16x8.extract_lane_u	vmov.u16 r0, Qa.lo[1]	1	4	1	2	1	-	one instruction	
+0x1a	i16x8.replace_lane	vmov.16 Qd.lo[1], r0	1	4	1	4	1	-	copy only if the register isn't free	
+0x1b	i32x4.extract_lane	vmov.32 r0, Qa.lo[1]	1	4	1	2	1	-	one instruction	
+0x1c	i32x4.replace_lane	vmov.32 Qd.lo[1], r0	1	4	1	4	1	-	copy only if the register isn't free	
+0x1d	i64x2.extract_lane	vmov r0, r1, Qa.hi	1	4	1	2	1	-	one instruction	
+0x1e	i64x2.replace_lane	vmov Qd.hi, r0, r1	1	4	1	4	1	-	copy only if needed	
+0x1f	f32x4.extract_lane	vdup.32 Sb, Qa.lo[1]	1	4	1	3	2	-	own: VDUP also reaches d16-d31, which no s register does	
+0x20	f32x4.replace_lane	vsli.64 Qd.lo, Sb, #32	1	4	1	3	2	-	own: odd lanes by shift-and-insert, even ones through a core register (three NEON steps in a row cost more)	odd lanes; even lanes: vmov r5, Sb.lo; vmov.32 Qd.lo[0], r5
+0x21	f64x2.extract_lane	vmov.f64 Sb, Qa.hi	1	4	1	4	1	-	one instruction	
+0x22	f64x2.replace_lane	vmov Qd.hi, Sb	1	4	1	3	2	-	one instruction	
+0x23	i8x16.eq	vceq.i8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x24	i8x16.ne	vceq.i8 Qd, Qa, Qb; vmvn Qd, Qd	2	8	6	8	6	-	V8	
+0x25	i8x16.lt_s	vcgt.s8 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x26	i8x16.lt_u	vcgt.u8 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x27	i8x16.gt_s	vcgt.s8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x28	i8x16.gt_u	vcgt.u8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x29	i8x16.le_s	vcge.s8 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x2a	i8x16.le_u	vcge.u8 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x2b	i8x16.ge_s	vcge.s8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x2c	i8x16.ge_u	vcge.u8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x2d	i16x8.eq	vceq.i16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x2e	i16x8.ne	vceq.i16 Qd, Qa, Qb; vmvn Qd, Qd	2	8	6	8	6	-	V8	
+0x2f	i16x8.lt_s	vcgt.s16 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x30	i16x8.lt_u	vcgt.u16 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x31	i16x8.gt_s	vcgt.s16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x32	i16x8.gt_u	vcgt.u16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x33	i16x8.le_s	vcge.s16 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x34	i16x8.le_u	vcge.u16 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x35	i16x8.ge_s	vcge.s16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x36	i16x8.ge_u	vcge.u16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x37	i32x4.eq	vceq.i32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x38	i32x4.ne	vceq.i32 Qd, Qa, Qb; vmvn Qd, Qd	2	8	6	8	6	-	V8	
+0x39	i32x4.lt_s	vcgt.s32 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x3a	i32x4.lt_u	vcgt.u32 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x3b	i32x4.gt_s	vcgt.s32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x3c	i32x4.gt_u	vcgt.u32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x3d	i32x4.le_s	vcge.s32 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x3e	i32x4.le_u	vcge.u32 Qd, Qb, Qa	1	4	2	4	2	-	operands swapped	
+0x3f	i32x4.ge_s	vcge.s32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x40	i32x4.ge_u	vcge.u32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x41	f32x4.eq	vceq.f32 Qd, Qa, Qb	1	4	4	4	2	-	flushes	flushes small numbers
+0x42	f32x4.ne	vceq.f32 Qd, Qa, Qb; vmvn Qd, Qd	2	8	6	8	6	-	V8; flushes	flushes small numbers
+0x43	f32x4.lt	vcgt.f32 Qd, Qb, Qa	1	4	4	4	2	-	swapped; flushes	flushes small numbers
+0x44	f32x4.gt	vcgt.f32 Qd, Qa, Qb	1	4	4	4	2	-	flushes	flushes small numbers
+0x45	f32x4.le	vcge.f32 Qd, Qb, Qa	1	4	4	4	2	-	swapped; flushes	flushes small numbers
+0x46	f32x4.ge	vcge.f32 Qd, Qa, Qb	1	4	4	4	2	-	flushes	flushes small numbers
+0x47	f64x2.eq	vmov.i8 q7, #0xff; vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; it ne; vmovne.i32 d14, #0; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; it ne; vmovne.i32 d15, #0; vmov Qd, q7	10	36	12	14	14	q7	VCMP per half, a mask cleared where it fails	
+0x48	f64x2.ne	vmov.i8 q7, #0xff; vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; it eq; vmoveq.i32 d14, #0; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; it eq; vmoveq.i32 d15, #0; vmov Qd, q7	10	36	12	14	14	q7	VCMP per half, a mask cleared where it fails	
+0x49	f64x2.lt	vmov.i8 q7, #0xff; vcmp.f64 Qb.lo, Qa.lo; vmrs APSR_nzcv, fpscr; it le; vmovle.i32 d14, #0; vcmp.f64 Qb.hi, Qa.hi; vmrs APSR_nzcv, fpscr; it le; vmovle.i32 d15, #0; vmov Qd, q7	10	36	12	14	14	q7	VCMP per half, a mask cleared where it fails	
+0x4a	f64x2.gt	vmov.i8 q7, #0xff; vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; it le; vmovle.i32 d14, #0; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; it le; vmovle.i32 d15, #0; vmov Qd, q7	10	36	12	14	14	q7	VCMP per half, a mask cleared where it fails	
+0x4b	f64x2.le	vmov.i8 q7, #0xff; vcmp.f64 Qb.lo, Qa.lo; vmrs APSR_nzcv, fpscr; it lt; vmovlt.i32 d14, #0; vcmp.f64 Qb.hi, Qa.hi; vmrs APSR_nzcv, fpscr; it lt; vmovlt.i32 d15, #0; vmov Qd, q7	10	36	12	14	14	q7	VCMP per half, a mask cleared where it fails	
+0x4c	f64x2.ge	vmov.i8 q7, #0xff; vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; it lt; vmovlt.i32 d14, #0; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; it lt; vmovlt.i32 d15, #0; vmov Qd, q7	10	36	12	14	14	q7	VCMP per half, a mask cleared where it fails	
+0x4d	v128.not	vmvn Qd, Qa	1	4	2	4	2	-	one instruction	
+0x4e	v128.and	vand Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x4f	v128.andnot	vbic Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x50	v128.or	vorr Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x51	v128.xor	veor Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x52	v128.bitselect	vbsl Qc, Qa, Qb	1	4	2	4	2	-	VBSL, VBIT or VBIF, by which operand's register is free	one instruction when one of the three registers is free, else a VMOV before it
+0x53	v128.any_true	vorr d14, Qa.lo, Qa.hi; vpmax.u32 d14, d14, d14; vmov r0, s28; cmp r0, #0; it ne; movne r0, #1	6	18	10	10	12	q7	V8, one instruction less	
+0x54	v128.load8_lane	vld1.8 {Qd.lo[1]}, [r5]	1	4	1	5	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x55	v128.load16_lane	vld1.16 {Qd.lo[1]}, [r5]	1	4	1	5	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x56	v128.load32_lane	vld1.32 {Qd.lo[1]}, [r5]	1	4	1	5	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x57	v128.load64_lane	vld1.8 {Qd.hi}, [r5]	1	4	1	4	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x58	v128.store8_lane	vst1.8 {Qa.lo[1]}, [r5]	1	4	1	1	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x59	v128.store16_lane	vst1.16 {Qa.lo[1]}, [r5]	1	4	1	1	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x5a	v128.store32_lane	vst1.32 {Qa.lo[1]}, [r5]	1	4	1	1	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x5b	v128.store64_lane	vst1.8 {Qa.hi}, [r5]	1	4	1	1	2	-	V8	address checked and in r5: the check is 5 instructions more
+0x5c	v128.load32_zero	vmov.i32 Qd, #0; vld1.32 {Qd.lo[0]}, [r5]	2	8	5	9	6	-	V8	address checked and in r5: the check is 5 instructions more
+0x5d	v128.load64_zero	vmov.i32 Qd.hi, #0; vld1.8 {Qd.lo}, [r5]	2	8	2	5	4	-	V8	address checked and in r5: the check is 5 instructions more
+0x5e	f32x4.demote_f64x2_zero	vcvt.f32.f64 s28, Qa.lo; vcvt.f32.f64 s29, Qa.hi; vmov.i32 d15, #0; vmov Qd, q7	4	16	7	9	8	q7	V8: the VFP's, low s registers only	
+0x5f	f64x2.promote_low_f32x4	vmov d14, Qa.lo; vcvt.f64.f32 Qd.lo, s28; vcvt.f64.f32 Qd.hi, s29	3	12	5	8	6	q7	V8	
+0x60	i8x16.abs	vabs.s8 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x61	i8x16.neg	vneg.s8 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x62	i8x16.popcnt	vcnt.8 Qd, Qa	1	4	2	4	2	-	the chip has it	
+0x63	i8x16.all_true	vpmin.u8 d14, Qa.lo, Qa.hi; vpmin.u8 d14, d14, d14; vceq.i8 d14, d14, #0; vmov r0, s28; clz r0, r0; lsrs r0, r0, #5	6	22	13	13	16	q7	own: smallest of each group, then CLZ; no flags, no branch	
+0x64	i8x16.bitmask	vshr.u8 q7, Qa, #7; vsra.u16 q7, q7, #7; vsra.u32 q7, q7, #14; vsra.u64 q7, q7, #28; vzip.8 d14, d15; vmov.u16 r0, d14[0]	6	24	20	21	21	q7	shift and insert, known from simde and sse2neon: needs no constant (V8 needs one)	
+0x65	i8x16.narrow_i16x8_s	vqmovn.s16 Qd.lo, Qa; vqmovn.s16 Qd.hi, Qb	2	8	4	6	4	-	V8	
+0x66	i8x16.narrow_i16x8_u	vqmovun.s16 Qd.lo, Qa; vqmovun.s16 Qd.hi, Qb	2	8	4	6	4	-	V8	
+0x67	f32x4.ceil	vcvt.s32.f32 q7, Qa; vcvt.f32.s32 q7, q7; vmov.i32 Qb, #0x80000000; vbit q7, Qa, Qb; vceq.i32 Qd, q7, Qa; vorr Qd, Qd, Qa; vmvn Qd, Qd; vshr.s32 Qd, Qd, #31; vcvt.f32.s32 Qd, Qd; vsub.f32 q7, q7, Qd; vadd.f32 Qd, Qa, Qb; vmov.i32 Qb, #0x4b000000; vacgt.f32 Qb, Qb, Qa; vbit Qd, q7, Qb	14	56	54	56	48	q7	own: through whole numbers (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x68	f32x4.floor	vcvt.s32.f32 q7, Qa; vcvt.f32.s32 q7, q7; vmov.i32 Qb, #0x80000000; vbit q7, Qa, Qb; vceq.i32 Qd, q7, Qa; vbic Qd, Qa, Qd; vshr.u32 Qd, Qd, #31; vcvt.f32.s32 Qd, Qd; vsub.f32 q7, q7, Qd; vadd.f32 Qd, Qa, Qb; vmov.i32 Qb, #0x4b000000; vacgt.f32 Qb, Qb, Qa; vbit Qd, q7, Qb	13	52	50	52	44	q7	own: through whole numbers (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x69	f32x4.trunc	vcvt.s32.f32 q7, Qa; vcvt.f32.s32 q7, q7; vmov.i32 Qb, #0x80000000; vbit q7, Qa, Qb; vadd.f32 Qd, Qa, Qb; vmov.i32 Qb, #0x4b000000; vacgt.f32 Qb, Qb, Qa; vbit Qd, q7, Qb	8	32	28	30	24	q7	own: through whole numbers (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x6a	f32x4.nearest	vmov.i32 Qb, #0x4b000000; vabs.f32 q7, Qa; vadd.f32 q7, q7, Qb; vsub.f32 q7, q7, Qb; vmov.i32 Qd, #0x80000000; vbit q7, Qa, Qd; vadd.f32 Qd, Qa, Qd; vacgt.f32 Qb, Qb, Qa; vbit Qd, q7, Qb	9	36	30	32	26	q7	own: through whole numbers (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x6b	i8x16.shl	vshl.i8 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #7; vdup.8 q7, r5; vshl.u8 Qd, Qa, q7 = 3 instructions, 7 cycles
+0x6c	i8x16.shr_s	vshr.s8 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #7; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.s8 Qd, Qa, q7 = 4 instructions, 8 cycles
+0x6d	i8x16.shr_u	vshr.u8 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #7; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.u8 Qd, Qa, q7 = 4 instructions, 8 cycles
+0x6e	i8x16.add	vadd.i8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x6f	i8x16.add_sat_s	vqadd.s8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x70	i8x16.add_sat_u	vqadd.u8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x71	i8x16.sub	vsub.i8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x72	i8x16.sub_sat_s	vqsub.s8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x73	i8x16.sub_sat_u	vqsub.u8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x74	f64x2.ceil	movs r5, #0; movw r9, #0; movt r9, #0x4330; vmov Qb.lo, r5, r9; vmov.f64 Qb.hi, #1.0; vabs.f64 d14, Qa.lo; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vshr.u64 d14, Qa.lo, #63; vsli.64 d15, d14, #63; vcmp.f64 d15, Qa.lo; vmrs APSR_nzcv, fpscr; it mi; vaddmi.f64 d15, d15, Qb.hi; vsli.64 d15, d14, #63; vmov Qd.lo, d15; vabs.f64 d14, Qa.hi; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vshr.u64 d14, Qa.hi, #63; vsli.64 d15, d14, #63; vcmp.f64 d15, Qa.hi; vmrs APSR_nzcv, fpscr; it mi; vaddmi.f64 d15, d15, Qb.hi; vsli.64 d15, d14, #63; vmov Qd.hi, d15	35	130	57	59	65	q7,r5,r9	own: by adding and taking away 2^52 (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x75	f64x2.floor	movs r5, #0; movw r9, #0; movt r9, #0x4330; vmov Qb.lo, r5, r9; vmov.f64 Qb.hi, #1.0; vabs.f64 d14, Qa.lo; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vshr.u64 d14, Qa.lo, #63; vsli.64 d15, d14, #63; vcmp.f64 d15, Qa.lo; vmrs APSR_nzcv, fpscr; it gt; vsubgt.f64 d15, d15, Qb.hi; vmov Qd.lo, d15; vabs.f64 d14, Qa.hi; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vshr.u64 d14, Qa.hi, #63; vsli.64 d15, d14, #63; vcmp.f64 d15, Qa.hi; vmrs APSR_nzcv, fpscr; it gt; vsubgt.f64 d15, d15, Qb.hi; vmov Qd.hi, d15	33	122	57	59	63	q7,r5,r9	own: by adding and taking away 2^52 (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x76	i8x16.min_s	vmin.s8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x77	i8x16.min_u	vmin.u8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x78	i8x16.max_s	vmax.s8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x79	i8x16.max_u	vmax.u8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x7a	f64x2.trunc	movs r5, #0; movw r9, #0; movt r9, #0x4330; vmov Qb.lo, r5, r9; vmov.f64 Qb.hi, #1.0; vabs.f64 d14, Qa.lo; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vcmp.f64 d15, d14; vmrs APSR_nzcv, fpscr; it gt; vsubgt.f64 d15, d15, Qb.hi; vshr.u64 d14, Qa.lo, #63; vsli.64 d15, d14, #63; vmov Qd.lo, d15; vabs.f64 d14, Qa.hi; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vcmp.f64 d15, d14; vmrs APSR_nzcv, fpscr; it gt; vsubgt.f64 d15, d15, Qb.hi; vshr.u64 d14, Qa.hi, #63; vsli.64 d15, d14, #63; vmov Qd.hi, d15	33	122	57	59	63	q7,r5,r9	own: by adding and taking away 2^52 (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x7b	i8x16.avgr_u	vrhadd.u8 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x7c	i16x8.extadd_pairwise_i8x16_s	vpaddl.s8 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x7d	i16x8.extadd_pairwise_i8x16_u	vpaddl.u8 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x7e	i32x4.extadd_pairwise_i16x8_s	vpaddl.s16 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x7f	i32x4.extadd_pairwise_i16x8_u	vpaddl.u16 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x80	i16x8.abs	vabs.s16 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x81	i16x8.neg	vneg.s16 Qd, Qa	1	4	2	4	2	-	one instruction	
+0x82	i16x8.q15mulr_sat_s	vqrdmulh.s16 Qd, Qa, Qb	1	4	2	5	2	-	VQRDMULH is this operation	
+0x83	i16x8.all_true	vpmin.u16 d14, Qa.lo, Qa.hi; vpmin.u16 d14, d14, d14; vceq.i16 d14, d14, #0; vmov r0, s28; clz r0, r0; lsrs r0, r0, #5	6	22	13	13	16	q7	own, as i8x16	
+0x84	i16x8.bitmask	vshrn.i16 d14, Qa, #8; vshr.u8 d14, d14, #7; vsra.u16 d14, d14, #7; vsra.u32 d14, d14, #14; vsra.u64 d14, d14, #28; vmov.u8 r0, d14[0]	6	24	17	18	21	q7	own: narrow first, then as i8x16 in one D register	
+0x85	i16x8.narrow_i32x4_s	vqmovn.s32 Qd.lo, Qa; vqmovn.s32 Qd.hi, Qb	2	8	4	6	4	-	V8	
+0x86	i16x8.narrow_i32x4_u	vqmovun.s32 Qd.lo, Qa; vqmovun.s32 Qd.hi, Qb	2	8	4	6	4	-	V8	
+0x87	i16x8.extend_low_i8x16_s	vmovl.s8 Qd, Qa.lo	1	4	2	4	2	-	one instruction	
+0x88	i16x8.extend_high_i8x16_s	vmovl.s8 Qd, Qa.hi	1	4	2	4	2	-	one instruction	
+0x89	i16x8.extend_low_i8x16_u	vmovl.u8 Qd, Qa.lo	1	4	2	4	2	-	one instruction	
+0x8a	i16x8.extend_high_i8x16_u	vmovl.u8 Qd, Qa.hi	1	4	2	4	2	-	one instruction	
+0x8b	i16x8.shl	vshl.i16 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #15; vdup.8 q7, r5; vshl.u16 Qd, Qa, q7 = 3 instructions, 7 cycles
+0x8c	i16x8.shr_s	vshr.s16 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #15; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.s16 Qd, Qa, q7 = 4 instructions, 8 cycles
+0x8d	i16x8.shr_u	vshr.u16 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #15; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.u16 Qd, Qa, q7 = 4 instructions, 8 cycles
+0x8e	i16x8.add	vadd.i16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x8f	i16x8.add_sat_s	vqadd.s16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x90	i16x8.add_sat_u	vqadd.u16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x91	i16x8.sub	vsub.i16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x92	i16x8.sub_sat_s	vqsub.s16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x93	i16x8.sub_sat_u	vqsub.u16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x94	f64x2.nearest	movs r5, #0; movw r9, #0; movt r9, #0x4330; vmov Qb.lo, r5, r9; vabs.f64 d14, Qa.lo; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vshr.u64 d14, Qa.lo, #63; vsli.64 d15, d14, #63; vmov Qd.lo, d15; vabs.f64 d14, Qa.hi; vadd.f64 d15, d14, Qb.lo; vsub.f64 d15, d15, Qb.lo; vcmp.f64 d14, Qb.lo; vmrs APSR_nzcv, fpscr; it ge; vmovge.f64 d15, d14; vshr.u64 d14, Qa.hi, #63; vsli.64 d15, d14, #63; vmov Qd.hi, d15	24	90	44	46	50	q7,r5,r9	own: by adding and taking away 2^52 (V8 calls C)	second scratch (shown as Qb) out of the register allocator
+0x95	i16x8.mul	vmul.i16 Qd, Qa, Qb	1	4	2	5	2	-	one instruction	
+0x96	i16x8.min_s	vmin.s16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x97	i16x8.min_u	vmin.u16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x98	i16x8.max_s	vmax.s16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x99	i16x8.max_u	vmax.u16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x9b	i16x8.avgr_u	vrhadd.u16 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0x9c	i16x8.extmul_low_i8x16_s	vmull.s8 Qd, Qa.lo, Qb.lo	1	4	2	5	2	-	one instruction	
+0x9d	i16x8.extmul_high_i8x16_s	vmull.s8 Qd, Qa.hi, Qb.hi	1	4	2	5	2	-	one instruction	
+0x9e	i16x8.extmul_low_i8x16_u	vmull.u8 Qd, Qa.lo, Qb.lo	1	4	2	5	2	-	one instruction	
+0x9f	i16x8.extmul_high_i8x16_u	vmull.u8 Qd, Qa.hi, Qb.hi	1	4	2	5	2	-	one instruction	
+0xa0	i32x4.abs	vabs.s32 Qd, Qa	1	4	2	4	2	-	one instruction	
+0xa1	i32x4.neg	vneg.s32 Qd, Qa	1	4	2	4	2	-	one instruction	
+0xa3	i32x4.all_true	vpmin.u32 d14, Qa.lo, Qa.hi; vpmin.u32 d14, d14, d14; vmov r0, s28; cmp r0, #0; it ne; movne r0, #1	6	18	10	10	12	q7	V8	
+0xa4	i32x4.bitmask	vshrn.i32 d14, Qa, #16; vshr.u16 d14, d14, #15; vsra.u32 d14, d14, #15; vsra.u64 d14, d14, #30; vmov.u8 r0, d14[0]	5	20	14	15	17	q7	own, as i16x8	
+0xa7	i32x4.extend_low_i16x8_s	vmovl.s16 Qd, Qa.lo	1	4	2	4	2	-	one instruction	
+0xa8	i32x4.extend_high_i16x8_s	vmovl.s16 Qd, Qa.hi	1	4	2	4	2	-	one instruction	
+0xa9	i32x4.extend_low_i16x8_u	vmovl.u16 Qd, Qa.lo	1	4	2	4	2	-	one instruction	
+0xaa	i32x4.extend_high_i16x8_u	vmovl.u16 Qd, Qa.hi	1	4	2	4	2	-	one instruction	
+0xab	i32x4.shl	vshl.i32 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #31; vdup.8 q7, r5; vshl.u32 Qd, Qa, q7 = 3 instructions, 7 cycles
+0xac	i32x4.shr_s	vshr.s32 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #31; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.s32 Qd, Qa, q7 = 4 instructions, 8 cycles
+0xad	i32x4.shr_u	vshr.u32 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #31; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.u32 Qd, Qa, q7 = 4 instructions, 8 cycles
+0xae	i32x4.add	vadd.i32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xb1	i32x4.sub	vsub.i32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xb5	i32x4.mul	vmul.i32 Qd, Qa, Qb	1	4	4	5	2	-	one instruction	
+0xb6	i32x4.min_s	vmin.s32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xb7	i32x4.min_u	vmin.u32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xb8	i32x4.max_s	vmax.s32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xb9	i32x4.max_u	vmax.u32 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xba	i32x4.dot_i16x8_s	vmull.s16 q7, Qa.lo, Qb.lo; vmull.s16 Qd, Qa.hi, Qb.hi; vpadd.i32 Qd.hi, Qd.lo, Qd.hi; vpadd.i32 Qd.lo, d14, d15	4	16	9	11	10	q7	V8	
+0xbc	i32x4.extmul_low_i16x8_s	vmull.s16 Qd, Qa.lo, Qb.lo	1	4	2	5	2	-	one instruction	
+0xbd	i32x4.extmul_high_i16x8_s	vmull.s16 Qd, Qa.hi, Qb.hi	1	4	2	5	2	-	one instruction	
+0xbe	i32x4.extmul_low_i16x8_u	vmull.u16 Qd, Qa.lo, Qb.lo	1	4	2	5	2	-	one instruction	
+0xbf	i32x4.extmul_high_i16x8_u	vmull.u16 Qd, Qa.hi, Qb.hi	1	4	2	5	2	-	one instruction	
+0xc0	i64x2.abs	vshr.s64 q7, Qa, #63; veor Qd, Qa, q7; vsub.i64 Qd, Qd, q7	3	12	10	12	10	q7	V8	
+0xc1	i64x2.neg	vmov.i32 q7, #0; vsub.i64 Qd, q7, Qa	2	8	6	8	6	q7	0 - a	
+0xc3	i64x2.all_true	vpmax.u32 d14, Qa.lo, Qa.hi; vpmin.u32 d14, d14, d14; vmov r0, s28; cmp r0, #0; it ne; movne r0, #1	6	18	10	10	12	q7	own, after V8	
+0xc4	i64x2.bitmask	vshrn.i64 d14, Qa, #32; vshr.u32 d14, d14, #31; vsra.u64 d14, d14, #31; vmov r0, s28	4	16	11	12	13	q7	own, as i16x8	
+0xc7	i64x2.extend_low_i32x4_s	vmovl.s32 Qd, Qa.lo	1	4	2	4	2	-	one instruction	
+0xc8	i64x2.extend_high_i32x4_s	vmovl.s32 Qd, Qa.hi	1	4	2	4	2	-	one instruction	
+0xc9	i64x2.extend_low_i32x4_u	vmovl.u32 Qd, Qa.lo	1	4	2	4	2	-	one instruction	
+0xca	i64x2.extend_high_i32x4_u	vmovl.u32 Qd, Qa.hi	1	4	2	4	2	-	one instruction	
+0xcb	i64x2.shl	vshl.i64 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #63; vdup.8 q7, r5; vshl.u64 Qd, Qa, q7 = 3 instructions, 7 cycles
+0xcc	i64x2.shr_s	vshr.s64 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #63; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.s64 Qd, Qa, q7 = 4 instructions, 8 cycles
+0xcd	i64x2.shr_u	vshr.u64 Qd, Qa, #5	1	4	2	4	2	-	BBQ on ARM64: count in every byte; by a constant one instruction	by a constant; by a number in a register: and r5, r0, #63; rsbs r5, r5, #0; vdup.8 q7, r5; vshl.u64 Qd, Qa, q7 = 4 instructions, 8 cycles
+0xce	i64x2.add	vadd.i64 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xd1	i64x2.sub	vsub.i64 Qd, Qa, Qb	1	4	2	4	2	-	one instruction	
+0xd5	i64x2.mul	vmovn.i64 d14, Qa; vshrn.i64 d15, Qa, #32; vmovn.i64 Qc.lo, Qb; vshrn.i64 Qc.hi, Qb, #32; vmull.u32 Qd, d14, Qc.hi; vmlal.u32 Qd, d15, Qc.lo; vshl.i64 Qd, Qd, #32; vmlal.u32 Qd, d14, Qc.lo	8	32	21	24	23	q7	V8's sums, with narrowing in place of its copies; a second scratch	second scratch (shown as Qc) out of the register allocator; where both upper halves are known to be 0: VMOVN twice and VMULL, 3 instructions, 8 cycles
+0xd6	i64x2.eq	vceq.i32 Qd, Qa, Qb; vrev64.32 q7, Qd; vand Qd, Qd, q7	3	12	10	12	10	q7	V8	
+0xd7	i64x2.ne	vceq.i32 Qd, Qa, Qb; vrev64.32 q7, Qd; vmvn Qd, Qd; vorn Qd, Qd, q7	4	16	12	14	12	q7	V8	
+0xd8	i64x2.lt_s	vqsub.s64 Qd, Qa, Qb; vshr.s64 Qd, Qd, #63	2	8	6	8	6	-	V8, swapped	
+0xd9	i64x2.gt_s	vqsub.s64 Qd, Qb, Qa; vshr.s64 Qd, Qd, #63	2	8	6	8	6	-	V8	
+0xda	i64x2.le_s	vqsub.s64 Qd, Qb, Qa; vshr.s64 Qd, Qd, #63; vmvn Qd, Qd	3	12	10	12	10	-	V8, swapped	WasmSIMDOpcodes.h calls it I64x2LeU, the comparison is signed
+0xdb	i64x2.ge_s	vqsub.s64 Qd, Qa, Qb; vshr.s64 Qd, Qd, #63; vmvn Qd, Qd	3	12	10	12	10	-	V8	WasmSIMDOpcodes.h calls it I64x2GeU, the comparison is signed
+0xdc	i64x2.extmul_low_i32x4_s	vmull.s32 Qd, Qa.lo, Qb.lo	1	4	2	5	2	-	one instruction	
+0xdd	i64x2.extmul_high_i32x4_s	vmull.s32 Qd, Qa.hi, Qb.hi	1	4	2	5	2	-	one instruction	
+0xde	i64x2.extmul_low_i32x4_u	vmull.u32 Qd, Qa.lo, Qb.lo	1	4	2	5	2	-	one instruction	
+0xdf	i64x2.extmul_high_i32x4_u	vmull.u32 Qd, Qa.hi, Qb.hi	1	4	2	5	2	-	one instruction	
+0xe0	f32x4.abs	vabs.f32 Qd, Qa	1	4	2	4	2	-	one instruction	
+0xe1	f32x4.neg	vneg.f32 Qd, Qa	1	4	2	4	2	-	one instruction	
+0xe3	f32x4.sqrt	vmov q7, Qa; vsqrt.f32 s28, s28; vsqrt.f32 s29, s29; vsqrt.f32 s30, s30; vsqrt.f32 s31, s31; vmov Qd, q7	6	24	68	70	68	q7	V8: four of the VFP's	
+0xe4	f32x4.add	vadd.f32 Qd, Qa, Qb	1	4	4	4	2	-	one instruction; flushes	flushes small numbers
+0xe5	f32x4.sub	vsub.f32 Qd, Qa, Qb	1	4	4	4	2	-	one instruction; flushes	flushes small numbers
+0xe6	f32x4.mul	vmul.f32 Qd, Qa, Qb	1	4	4	5	2	-	one instruction; flushes	flushes small numbers
+0xe7	f32x4.div	vmov d14, Qa.lo; vmov d15, Qb.lo; vdiv.f32 s28, s28, s30; vdiv.f32 s29, s29, s31; vmov Qd.lo, d14; vmov d15, Qb.hi; vmov d14, Qa.hi; vdiv.f32 s28, s28, s30; vdiv.f32 s29, s29, s31; vmov Qd.hi, d14	10	40	74	76	80	q7	V8: NEON has no division, four of the VFP's; through d14 and the free low half of q0-q7's bank	
+0xe8	f32x4.min	vmin.f32 Qd, Qa, Qb	1	4	4	4	2	-	one instruction; flushes	flushes small numbers
+0xe9	f32x4.max	vmax.f32 Qd, Qa, Qb	1	4	4	4	2	-	one instruction; flushes	flushes small numbers
+0xea	f32x4.pmin	vcgt.f32 q7, Qa, Qb; vbsl q7, Qb, Qa; vmov Qd, q7	3	12	10	12	8	q7	V8; flushes	flushes small numbers
+0xeb	f32x4.pmax	vcgt.f32 q7, Qb, Qa; vbsl q7, Qb, Qa; vmov Qd, q7	3	12	10	12	8	q7	V8; flushes	flushes small numbers
+0xec	f64x2.abs	vabs.f64 Qd.lo, Qa.lo; vabs.f64 Qd.hi, Qa.hi	2	8	2	5	2	-	two of the VFP's	
+0xed	f64x2.neg	vneg.f64 Qd.lo, Qa.lo; vneg.f64 Qd.hi, Qa.hi	2	8	2	5	2	-	two of the VFP's	
+0xef	f64x2.sqrt	vsqrt.f64 Qd.lo, Qa.lo; vsqrt.f64 Qd.hi, Qa.hi	2	8	30	60	30	-	two of the VFP's	
+0xf0	f64x2.add	vadd.f64 Qd.lo, Qa.lo, Qb.lo; vadd.f64 Qd.hi, Qa.hi, Qb.hi	2	8	2	5	2	-	two of the VFP's	
+0xf1	f64x2.sub	vsub.f64 Qd.lo, Qa.lo, Qb.lo; vsub.f64 Qd.hi, Qa.hi, Qb.hi	2	8	2	5	2	-	two of the VFP's	
+0xf2	f64x2.mul	vmul.f64 Qd.lo, Qa.lo, Qb.lo; vmul.f64 Qd.hi, Qa.hi, Qb.hi	2	8	5	11	5	-	two of the VFP's	
+0xf3	f64x2.div	vdiv.f64 Qd.lo, Qa.lo, Qb.lo; vdiv.f64 Qd.hi, Qa.hi, Qb.hi	2	8	30	60	30	-	two of the VFP's	
+0xf4	f64x2.min	vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d14, Qa.lo; vmovpl.f64 d14, Qb.lo; it eq; vorreq d14, Qa.lo, Qb.lo; it vs; vaddvs.f64 d14, Qa.lo, Qb.lo; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d15, Qa.hi; vmovpl.f64 d15, Qb.hi; it eq; vorreq d15, Qa.hi, Qb.hi; it vs; vaddvs.f64 d15, Qa.hi, Qb.hi; vmov Qd, q7	19	64	23	25	25	q7	own, after BBQ's scalar f64.min: both zeros by OR, NaN by adding	
+0xf5	f64x2.max	vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d14, Qb.lo; vmovpl.f64 d14, Qa.lo; it eq; vandeq d14, Qa.lo, Qb.lo; it vs; vaddvs.f64 d14, Qa.lo, Qb.lo; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d15, Qb.hi; vmovpl.f64 d15, Qa.hi; it eq; vandeq d15, Qa.hi, Qb.hi; it vs; vaddvs.f64 d15, Qa.hi, Qb.hi; vmov Qd, q7	19	64	23	25	25	q7	own: both zeros by AND, NaN by adding	
+0xf6	f64x2.pmin	vcmp.f64 Qb.lo, Qa.lo; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d14, Qb.lo; vmovpl.f64 d14, Qa.lo; vcmp.f64 Qb.hi, Qa.hi; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d15, Qb.hi; vmovpl.f64 d15, Qa.hi; vmov Qd, q7	11	40	19	21	19	q7	V8	
+0xf7	f64x2.pmax	vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d14, Qb.lo; vmovpl.f64 d14, Qa.lo; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d15, Qb.hi; vmovpl.f64 d15, Qa.hi; vmov Qd, q7	11	40	19	21	19	q7	V8	
+0xf8	i32x4.trunc_sat_f32x4_s	vcvt.s32.f32 Qd, Qa	1	4	4	4	2	-	one instruction: saturates, NaN gives 0, as the rules want	
+0xf9	i32x4.trunc_sat_f32x4_u	vcvt.u32.f32 Qd, Qa	1	4	4	4	2	-	one instruction: saturates, NaN gives 0, as the rules want	
+0xfa	f32x4.convert_i32x4_s	vcvt.f32.s32 Qd, Qa	1	4	4	4	2	-	one instruction	
+0xfb	f32x4.convert_i32x4_u	vcvt.f32.u32 Qd, Qa	1	4	4	4	2	-	one instruction	
+0xfc	i32x4.trunc_sat_f64x2_s_zero	vcvt.s32.f64 s28, Qa.lo; vcvt.s32.f64 s29, Qa.hi; vmov.i32 d15, #0; vmov Qd, q7	4	16	7	9	8	q7	V8	
+0xfd	i32x4.trunc_sat_f64x2_u_zero	vcvt.u32.f64 s28, Qa.lo; vcvt.u32.f64 s29, Qa.hi; vmov.i32 d15, #0; vmov Qd, q7	4	16	7	9	8	q7	V8	
+0xfe	f64x2.convert_low_i32x4_s	vmov d14, Qa.lo; vcvt.f64.s32 Qd.lo, s28; vcvt.f64.s32 Qd.hi, s29	3	12	5	8	6	q7	V8	
+0xff	f64x2.convert_low_i32x4_u	vmov d14, Qa.lo; vcvt.f64.u32 Qd.lo, s28; vcvt.f64.u32 Qd.hi, s29	3	12	5	8	6	q7	V8	
+0x100	i8x16.relaxed_swizzle	vtbl.8 Qd.lo, {Qa.lo,Qa.hi}, Qb.lo; vtbl.8 Qd.hi, {Qa.lo,Qa.hi}, Qb.hi	2	8	4	5	4	-	V8: VTBL gives 0 outside the table, as the rules want	relaxed SIMD, stays off
+0x101	i32x4.relaxed_trunc_f32x4_s	vcvt.s32.f32 Qd, Qa	1	4	4	4	2	-	one instruction: saturates, NaN gives 0, as the rules want	relaxed SIMD, stays off
+0x102	i32x4.relaxed_trunc_f32x4_u	vcvt.u32.f32 Qd, Qa	1	4	4	4	2	-	one instruction: saturates, NaN gives 0, as the rules want	relaxed SIMD, stays off
+0x103	i32x4.relaxed_trunc_f64x2_s_zero	vcvt.s32.f64 s28, Qa.lo; vcvt.s32.f64 s29, Qa.hi; vmov.i32 d15, #0; vmov Qd, q7	4	16	7	9	8	q7	V8	relaxed SIMD, stays off
+0x104	i32x4.relaxed_trunc_f64x2_u_zero	vcvt.u32.f64 s28, Qa.lo; vcvt.u32.f64 s29, Qa.hi; vmov.i32 d15, #0; vmov Qd, q7	4	16	7	9	8	q7	V8	relaxed SIMD, stays off
+0x105	f32x4.relaxed_madd	vfma.f32 Qc, Qa, Qb	1	4	4	8	1	-	VFPv4's fused multiply-add	flushes small numbers; relaxed SIMD, stays off
+0x106	f32x4.relaxed_nmadd	vfms.f32 Qc, Qa, Qb	1	4	4	8	1	-	VFPv4's fused multiply-add	flushes small numbers; relaxed SIMD, stays off
+0x107	f64x2.relaxed_madd	vfma.f64 Qc.lo, Qa.lo, Qb.lo; vfma.f64 Qc.hi, Qa.hi, Qb.hi	2	8	5	15	5	-	VFPv4's fused multiply-add, twice	relaxed SIMD, stays off
+0x108	f64x2.relaxed_nmadd	vfms.f64 Qc.lo, Qa.lo, Qb.lo; vfms.f64 Qc.hi, Qa.hi, Qb.hi	2	8	5	15	5	-	VFPv4's fused multiply-add, twice	relaxed SIMD, stays off
+0x109	i8x16.relaxed_laneselect	vbsl Qc, Qa, Qb	1	4	2	4	2	-	VBSL, VBIT or VBIF, by which operand's register is free	relaxed SIMD, stays off; one instruction when one of the three registers is free, else a VMOV before it
+0x10a	i16x8.relaxed_laneselect	vbsl Qc, Qa, Qb	1	4	2	4	2	-	VBSL, VBIT or VBIF, by which operand's register is free	relaxed SIMD, stays off; one instruction when one of the three registers is free, else a VMOV before it
+0x10b	i32x4.relaxed_laneselect	vbsl Qc, Qa, Qb	1	4	2	4	2	-	VBSL, VBIT or VBIF, by which operand's register is free	relaxed SIMD, stays off; one instruction when one of the three registers is free, else a VMOV before it
+0x10c	i64x2.relaxed_laneselect	vbsl Qc, Qa, Qb	1	4	2	4	2	-	VBSL, VBIT or VBIF, by which operand's register is free	relaxed SIMD, stays off; one instruction when one of the three registers is free, else a VMOV before it
+0x10d	f32x4.relaxed_min	vmin.f32 Qd, Qa, Qb	1	4	4	4	2	-	one instruction; flushes	flushes small numbers; relaxed SIMD, stays off
+0x10e	f32x4.relaxed_max	vmax.f32 Qd, Qa, Qb	1	4	4	4	2	-	one instruction; flushes	flushes small numbers; relaxed SIMD, stays off
+0x10f	f64x2.relaxed_min	vcmp.f64 Qb.lo, Qa.lo; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d14, Qb.lo; vmovpl.f64 d14, Qa.lo; vcmp.f64 Qb.hi, Qa.hi; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d15, Qb.hi; vmovpl.f64 d15, Qa.hi; vmov Qd, q7	11	40	19	21	19	q7	V8	relaxed SIMD, stays off
+0x110	f64x2.relaxed_max	vcmp.f64 Qa.lo, Qb.lo; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d14, Qb.lo; vmovpl.f64 d14, Qa.lo; vcmp.f64 Qa.hi, Qb.hi; vmrs APSR_nzcv, fpscr; ite mi; vmovmi.f64 d15, Qb.hi; vmovpl.f64 d15, Qa.hi; vmov Qd, q7	11	40	19	21	19	q7	V8	relaxed SIMD, stays off
+0x111	i16x8.relaxed_q15mulr_s	vqrdmulh.s16 Qd, Qa, Qb	1	4	2	5	2	-	VQRDMULH is this operation	relaxed SIMD, stays off
+0x112	i16x8.relaxed_dot_i8x16_i7x16_s	vmull.s8 q7, Qa.lo, Qb.lo; vmull.s8 Qd, Qa.hi, Qb.hi; vpadd.i16 Qd.hi, Qd.lo, Qd.hi; vpadd.i16 Qd.lo, d14, d15	4	16	9	11	10	q7	V8	relaxed SIMD, stays off
+0x113	i32x4.relaxed_dot_i8x16_i7x16_add_s	vmull.s8 q7, Qa.lo, Qb.lo; vpadd.i16 d14, d14, d15; vmov.i32 d15, #0; vpadal.s16 Qc, q7; vmull.s8 q7, Qa.hi, Qb.hi; vpadd.i16 d15, d14, d15; vmov.i32 d14, #0; vpadal.s16 Qc, q7	8	32	22	24	24	q7	V8, with VPADAL	relaxed SIMD, stays off
