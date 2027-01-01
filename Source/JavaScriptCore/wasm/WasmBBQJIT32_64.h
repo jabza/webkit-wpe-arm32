@@ -263,7 +263,14 @@ void BBQJIT::emitShuffleMove(Vector<Value, N, OverflowHandler>& srcVector, Vecto
             }
         }
     }
-    emitMove(srcVector[index], dst);
+    Value src = srcVector[index];
+    if (!src.isConst() && src.type() == TypeKind::F64 && locationOf(src).isMemory() && dst.isMemory()
+        && std::ranges::any_of(srcVector, [&](Value value) { return !value.isConst() && value.type() == TypeKind::V128 && locationOf(value) == Location::fromFPR(wasmScratchFPR); })) {
+        // A double goes from memory to memory by way of fpTempRegister, which is half of wasmScratchFPR while that holds a vector.
+        m_jit.transfer32(locationOf(src).asAddress(), dst.asAddress());
+        m_jit.transfer32(locationOf(src).asAddress().withOffset(4), dst.asAddress().withOffset(4));
+    } else
+        emitMove(src, dst);
     statusVector[index] = ShuffleStatus::Moved;
 }
 

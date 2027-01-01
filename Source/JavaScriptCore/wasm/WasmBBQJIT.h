@@ -612,7 +612,10 @@ public:
                 return reg; // If the register is already bound, we don't need to preserve it ourselves.
             }
             ASSERT(binding.isNone());
+            bool isUnchanged = m_generator.m_fprAllocator.isUnchanged(reg);
             m_generator.m_fprAllocator.bind(reg, RegisterBinding::scratch(), 0);
+            if (isUnchanged)
+                m_generator.m_fprAllocator.setUnchanged(reg); // It's preserved, so nothing writes to it.
             if (Options::verboseBBQJITAllocation()) [[unlikely]]
                 dataLogLn("BBQ\tPreserving scratch FPR ", MacroAssembler::fprName(reg));
             return reg;
@@ -1091,6 +1094,9 @@ public:
     // Enable fused branch compare for all platforms
     static constexpr bool shouldFuseBranchCompare = true;
 
+    // A lane that comes from memory or goes there, and a test of a vector with a branch behind it.
+    static constexpr bool shouldFuseVectorOperations = isARM_THUMB2();
+
     static constexpr bool tierSupportsSIMD() { return true; }
     static constexpr bool validateFunctionBodySize = true;
 
@@ -1131,6 +1137,28 @@ public:
     [[nodiscard]] PartialResult addTableCopy(unsigned dstTableIndex, unsigned srcTableIndex, Value dstOffset, Value srcOffset, Value length);
 
     // Locals
+
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    // What is known of the vector that was last written to a register, as long as the allocator says that the register is unchanged.
+    // Locals live on the stack, so without this each local.get is a load of 16 bytes, which costs more than most vector instructions.
+    struct KnownVector {
+        std::optional<uint32_t> local; // This local has the same value.
+        bool hasZeroUpperHalves { false }; // The upper 32 bits of both 64-bit lanes are 0, which makes i64x2.mul a single instruction.
+        uint32_t age { 0 };
+    };
+
+    static bool NODELETE keepsKnownVectors(OpType);
+    void forgetKnownVectors() { m_fprAllocator.forgetUnchanged(); }
+    void forgetKnownVectorsOfLocal(uint32_t localIndex);
+    void setKnownVector(FPRReg, KnownVector);
+    void setHasZeroUpperHalves(Location location) { setKnownVector(location.asFPR(), { std::nullopt, true }); }
+    bool hasZeroUpperHalves(Location location) const { return m_fprAllocator.isUnchanged(location.asFPR()) && m_knownVectors[location.asFPR()].hasZeroUpperHalves; }
+    bool holdsLocal(FPRReg reg) const { return m_fprAllocator.isUnchanged(reg) && m_knownVectors[reg].local; }
+    Location registerForVector(Location hint);
+    void emitGetVectorLocal(uint32_t localIndex, Value& result);
+    void emitSetVectorLocal(uint32_t localIndex, Value);
+    void emitTeeVectorLocal(uint32_t localIndex, Value, Value& result);
+#endif
 
     [[nodiscard]] PartialResult getLocal(uint32_t localIndex, Value& result);
 
@@ -1480,6 +1508,7 @@ public:
 
     // This will replace the existing value with a new value. Note that if this is an F32 then the top bits may be garbage but that's ok for our current usage.
     Value marshallToI64(Value value);
+    std::pair<Value, Value> marshallVectorToI64s(Value);
 
     void emitAllocateGCArrayUninitialized(GPRReg result, TypeSignatureIndex typeIndex, ExpressionType size, GPRReg scratchGPR, GPRReg scratchGPR2);
     [[nodiscard]] PartialResult addArrayNew(TypeSignatureIndex typeIndex, ExpressionType size, ExpressionType initValue, ExpressionType& result);
@@ -2088,6 +2117,11 @@ public:
     [[nodiscard]] PartialResult addFusedBranchCompare(OpType, ControlType& target, ExpressionType, ExpressionType, std::span<TypedExpression>);
     [[nodiscard]] PartialResult addFusedIfCompare(OpType, ExpressionType, BlockSignature&&, std::span<TypedExpression> args, ControlType&);
     [[nodiscard]] PartialResult addFusedIfCompare(OpType, ExpressionType, ExpressionType, BlockSignature&&, std::span<TypedExpression> args, ControlType&);
+#if USE(JSVALUE32_64)
+    [[nodiscard]] PartialResult addFusedBranchVectorTest(SIMDLaneOperation, SIMDInfo, ControlType& target, ExpressionType, std::span<TypedExpression>);
+    [[nodiscard]] PartialResult addFusedIfVectorTest(SIMDLaneOperation, SIMDInfo, ExpressionType, BlockSignature&&, std::span<TypedExpression> args, ControlType&);
+    [[nodiscard]] Jump emitBranchIfVectorTestFails(SIMDLaneOperation, SIMDInfo, Location);
+#endif
 
     // Flush a value to its canonical slot.
     void flushValue(Value value);
@@ -2337,6 +2371,10 @@ private:
     Vector<TypeKind, 8> m_localTypes; // Types of all non-argument locals in this function.
     GPRAllocator m_gprAllocator; // SimpleRegisterAllocator for GPRs
     FPRAllocator m_fprAllocator; // SimpleRegisterAllocator for FPRs
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    std::array<KnownVector, 8> m_knownVectors;
+    uint32_t m_knownVectorAge { 0 };
+#endif
     SpillHint m_lastUseTimestamp; // Monotonically increasing integer incrementing with each register use.
     Vector<std::tuple<WasmOrigin, Function<void(BBQJIT&, CCallHelpers&)>>, 8> m_latePaths; // Late paths to emit after the rest of the function body.
     Vector<std::tuple<WasmOrigin, MacroAssembler::JumpList, MacroAssembler::Label, RegisterBindings, Function<void(BBQJIT&, CCallHelpers&)>>> m_slowPaths; // Like a late path but for when we need to make a CCall thus need to restore our state.

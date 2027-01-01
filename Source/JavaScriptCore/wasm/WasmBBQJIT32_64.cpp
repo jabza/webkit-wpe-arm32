@@ -1330,19 +1330,45 @@ Value BBQJIT::marshallToI64(Value value)
     }
 }
 
+// C's calling convention has no v128, so it goes as two halves, which are left on the stack.
+std::pair<Value, Value> BBQJIT::marshallVectorToI64s(Value value)
+{
+    ASSERT(value.type() == TypeKind::V128);
+    ASSERT(!value.isLocal());
+    flushValue(value);
+    int32_t offset = canonicalSlot(value).asStackOffset();
+    consume(value);
+    return {
+        Value::pinned(TypeKind::I64, Location::fromStack(offset)),
+        Value::pinned(TypeKind::I64, Location::fromStack(offset + static_cast<int32_t>(sizeof(uint64_t))))
+    };
+}
+
 [[nodiscard]] PartialResult BBQJIT::addArrayNew(TypeSignatureIndex typeIndex, ExpressionType size, ExpressionType initValue, ExpressionType& result)
 {
     result = topValue(TypeKind::Arrayref);
 
-    initValue = marshallToI64(initValue);
+    if (initValue.type() == TypeKind::V128) {
+        auto [lane0, lane1] = marshallVectorToI64s(initValue);
+        Vector<Value, 8> arguments = {
+            instanceValue(),
+            Value::fromI32(typeIndex.rawIndex()),
+            size,
+            lane0,
+            lane1,
+        };
+        emitCCall(operationWasmArrayNewVector, arguments, result);
+    } else {
+        initValue = marshallToI64(initValue);
 
-    Vector<Value, 8> arguments = {
-        instanceValue(),
-        Value::fromI32(typeIndex.rawIndex()),
-        size,
-        initValue,
-    };
-    emitCCall(operationWasmArrayNew, arguments, result);
+        Vector<Value, 8> arguments = {
+            instanceValue(),
+            Value::fromI32(typeIndex.rawIndex()),
+            size,
+            initValue,
+        };
+        emitCCall(operationWasmArrayNew, arguments, result);
+    }
 
     Location resultLocation = loadIfNecessary(result);
     emitThrowOnNullReference(ExceptionType::BadArrayNew, resultLocation);
@@ -1474,13 +1500,16 @@ Value BBQJIT::marshallToI64(Value value)
             case TypeKind::F64:
                 m_jit.loadDouble(fieldAddress, resultLocation.asFPR());
                 break;
+            case TypeKind::V128:
+                m_jit.loadVector(fieldAddress, resultLocation.asFPR());
+                break;
             default:
                 RELEASE_ASSERT_NOT_REACHED();
                 break;
             }
         }
     } else {
-        auto scale = static_cast<MacroAssembler::Scale>(std::bit_width(elementType.elementSize()) - 1);
+        auto scale = static_cast<MacroAssembler::Scale>(std::bit_width(std::min<size_t>(elementType.elementSize(), sizeof(uint64_t))) - 1);
         auto fieldBaseIndex = MacroAssembler::BaseIndex(wasmScratchGPR, indexLocation.asGPR(), scale);
 
         if (elementType.is<PackedType>()) {
@@ -1506,6 +1535,12 @@ Value BBQJIT::marshallToI64(Value value)
                 break;
             case TypeKind::F64:
                 m_jit.loadDouble(fieldBaseIndex, resultLocation.asFPR());
+                break;
+            case TypeKind::V128:
+                // BaseIndex has no scale of 16.
+                m_jit.lshift32(indexLocation.asGPR(), TrustedImm32(4), wasmScratchGPR2);
+                m_jit.add32(wasmScratchGPR2, wasmScratchGPR);
+                m_jit.loadVector(Address(wasmScratchGPR), resultLocation.asFPR());
                 break;
             default:
                 RELEASE_ASSERT_NOT_REACHED();
@@ -1603,6 +1638,9 @@ void BBQJIT::emitArraySetUnchecked(TypeSignatureIndex typeIndex, Value arrayref,
             case TypeKind::F64:
                 m_jit.storeDouble(valueLocation.asFPR(), fieldAddress);
                 break;
+            case TypeKind::V128:
+                m_jit.storeVector(valueLocation.asFPR(), fieldAddress);
+                break;
             default:
                 RELEASE_ASSERT_NOT_REACHED();
                 break;
@@ -1610,7 +1648,7 @@ void BBQJIT::emitArraySetUnchecked(TypeSignatureIndex typeIndex, Value arrayref,
         }
     } else {
         Location indexLocation = loadIfNecessary(index);
-        auto scale = static_cast<MacroAssembler::Scale>(std::bit_width(elementType.elementSize()) - 1);
+        auto scale = static_cast<MacroAssembler::Scale>(std::bit_width(std::min<size_t>(elementType.elementSize(), sizeof(uint64_t))) - 1);
         auto fieldBaseIndex = MacroAssembler::BaseIndex(payloadGPR, indexLocation.asGPR(), scale);
 
         Location valueLocation;
@@ -1653,6 +1691,12 @@ void BBQJIT::emitArraySetUnchecked(TypeSignatureIndex typeIndex, Value arrayref,
                 break;
             case TypeKind::F64:
                 m_jit.storeDouble(valueLocation.asFPR(), fieldBaseIndex);
+                break;
+            case TypeKind::V128:
+                // BaseIndex has no scale of 16.
+                m_jit.lshift32(indexLocation.asGPR(), TrustedImm32(4), wasmScratchGPR);
+                m_jit.add32(payloadGPR, wasmScratchGPR);
+                m_jit.storeVector(valueLocation.asFPR(), Address(wasmScratchGPR));
                 break;
             default:
                 RELEASE_ASSERT_NOT_REACHED();
@@ -1744,15 +1788,28 @@ void BBQJIT::emitArraySetUnchecked(TypeSignatureIndex typeIndex, Value arrayref,
         emitThrowOnNullReference(ExceptionType::NullArrayFill, loadIfNecessary(arrayref));
 
     Value shouldThrow = topValue(TypeKind::I32);
-    value = marshallToI64(value);
-    Vector<Value, 8> arguments = {
-        instanceValue(),
-        arrayref,
-        offset,
-        value,
-        size
-    };
-    emitCCall(&operationWasmArrayFill, arguments, shouldThrow);
+    if (value.type() == TypeKind::V128) {
+        auto [lane0, lane1] = marshallVectorToI64s(value);
+        Vector<Value, 8> arguments = {
+            instanceValue(),
+            arrayref,
+            offset,
+            lane0,
+            lane1,
+            size
+        };
+        emitCCall(&operationWasmArrayFillVector, arguments, shouldThrow);
+    } else {
+        value = marshallToI64(value);
+        Vector<Value, 8> arguments = {
+            instanceValue(),
+            arrayref,
+            offset,
+            value,
+            size
+        };
+        emitCCall(&operationWasmArrayFill, arguments, shouldThrow);
+    }
     Location shouldThrowLocation = loadIfNecessary(shouldThrow);
 
     LOG_INSTRUCTION("ArrayFill", typeIndex, arrayref, offset, value, size);
@@ -1797,6 +1854,11 @@ bool BBQJIT::emitStructSet(GPRReg structGPR, const RTT& structType, uint32_t fie
         case TypeKind::F64:
             m_jit.storePair32(TrustedImm32(value.asI64lo()), TrustedImm32(value.asI64hi()), MacroAssembler::Address(structGPR, fieldOffset));
             break;
+        case TypeKind::V128:
+            ASSERT(!value.asI64()); // There are no constant v128s, but this is how addStructNewDefault asks for its zeros.
+            m_jit.moveZeroToVector(wasmScratchFPR);
+            m_jit.storeVector(wasmScratchFPR, MacroAssembler::Address(structGPR, fieldOffset));
+            break;
         default:
             RELEASE_ASSERT_NOT_REACHED();
             break;
@@ -1830,6 +1892,9 @@ bool BBQJIT::emitStructSet(GPRReg structGPR, const RTT& structType, uint32_t fie
         break;
     case TypeKind::F64:
         m_jit.storeDouble(valueLocation.asFPR(), MacroAssembler::Address(structGPR, fieldOffset));
+        break;
+    case TypeKind::V128:
+        m_jit.storeVector(valueLocation.asFPR(), MacroAssembler::Address(structGPR, fieldOffset));
         break;
     default:
         RELEASE_ASSERT_NOT_REACHED();
@@ -1966,6 +2031,9 @@ bool BBQJIT::emitStructSet(GPRReg structGPR, const RTT& structType, uint32_t fie
         break;
     case TypeKind::F64:
         m_jit.loadDouble(MacroAssembler::Address(structLocation.asGPRlo(), fieldOffset), resultLocation.asFPR());
+        break;
+    case TypeKind::V128:
+        m_jit.loadVector(MacroAssembler::Address(structLocation.asGPRlo(), fieldOffset), resultLocation.asFPR());
         break;
     default:
         RELEASE_ASSERT_NOT_REACHED();
@@ -2935,8 +3003,12 @@ void BBQJIT::emitCatchTableImpl(ControlData& entryData, ControlType::TryTableTar
                     }
                     break;
                 case TypeKind::V128:
-                    m_jit.loadVector(Address(bufferGPR, JSWebAssemblyException::Payload::Storage::offsetOfData() + offset * sizeof(uint64_t)), wasmScratchFPR);
-                    m_jit.storeVector(wasmScratchFPR, slot.asAddress());
+                    if (slot.isFPR())
+                        m_jit.loadVector(Address(bufferGPR, JSWebAssemblyException::Payload::Storage::offsetOfData() + offset * sizeof(uint64_t)), slot.asFPR());
+                    else {
+                        m_jit.loadVector(Address(bufferGPR, JSWebAssemblyException::Payload::Storage::offsetOfData() + offset * sizeof(uint64_t)), wasmScratchFPR);
+                        m_jit.storeVector(wasmScratchFPR, slot.asAddress());
+                    }
                     break;
                 case TypeKind::Void:
                     RELEASE_ASSERT_NOT_REACHED();
@@ -3110,6 +3182,894 @@ void BBQJIT::restoreWebAssemblyGlobalStateAfterWasmCall()
 
 // SIMD
 
+#if ENABLE(WEBASSEMBLY_SIMD)
+
+// The allocator hands out d0 to d7 for vectors as for numbers, and MacroAssemblerARMv7 keeps the vector with the name d<n> in
+// q<8 + n>. wasmScratchFPR, which is d14, stands for q7 that way.
+
+void NODELETE BBQJIT::notifyFunctionUsesSIMD()
+{
+    ASSERT(m_info.usesSIMD(m_functionIndex));
+    m_usesSIMD = true;
+}
+
+// Only opcodes whose code calls nothing and is reached from the one before and nowhere else. After any other the registers may have
+// changed without the allocator's knowing.
+bool BBQJIT::keepsKnownVectors(OpType op)
+{
+    switch (op) {
+    case OpType::ExtSIMD:
+    case OpType::Drop:
+    case OpType::Select:
+    case OpType::GetLocal:
+    case OpType::SetLocal:
+    case OpType::TeeLocal:
+    case OpType::I32Const:
+    case OpType::I64Const:
+    case OpType::F32Const:
+    case OpType::F64Const:
+    case OpType::I32Load:
+    case OpType::I64Load:
+    case OpType::F32Load:
+    case OpType::F64Load:
+    case OpType::I32Load8S:
+    case OpType::I32Load8U:
+    case OpType::I32Load16S:
+    case OpType::I32Load16U:
+    case OpType::I32Store:
+    case OpType::I64Store:
+    case OpType::F32Store:
+    case OpType::F64Store:
+    case OpType::I32Store8:
+    case OpType::I32Store16:
+    case OpType::I32Add:
+    case OpType::I32Sub:
+    case OpType::I32Mul:
+    case OpType::I32And:
+    case OpType::I32Or:
+    case OpType::I32Xor:
+    case OpType::I32Shl:
+    case OpType::I32ShrS:
+    case OpType::I32ShrU:
+    case OpType::I32Rotl:
+    case OpType::I32Rotr:
+    case OpType::I64Add:
+    case OpType::I64Sub:
+    case OpType::I64And:
+    case OpType::I64Or:
+    case OpType::I64Xor:
+    case OpType::F32Add:
+    case OpType::F32Sub:
+    case OpType::F32Mul:
+    case OpType::F64Add:
+    case OpType::F64Sub:
+    case OpType::F64Mul:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void BBQJIT::forgetKnownVectorsOfLocal(uint32_t localIndex)
+{
+    for (KnownVector& vector : m_knownVectors) {
+        if (vector.local == localIndex)
+            vector.local = std::nullopt;
+    }
+}
+
+void BBQJIT::setKnownVector(FPRReg reg, KnownVector vector)
+{
+    vector.age = ++m_knownVectorAge;
+    m_knownVectors[reg] = vector;
+    m_fprAllocator.setUnchanged(reg);
+}
+
+// A register for a new value: rather one that nothing useful is left in, then the one whose use is longest ago.
+Location BBQJIT::registerForVector(Location hint)
+{
+    RegisterSet free = m_fprAllocator.freeRegisters();
+    FPRReg oldest = InvalidFPRReg;
+    for (Reg reg : free) {
+        FPRReg fpr = reg.fpr();
+        if (!holdsLocal(fpr)) {
+            if (hint.isFPR() && free.contains(hint.asFPR(), Width128) && !holdsLocal(hint.asFPR()))
+                return hint;
+            return Location::fromFPR(fpr);
+        }
+        if (oldest == InvalidFPRReg || m_knownVectors[fpr].age < m_knownVectors[oldest].age)
+            oldest = fpr;
+    }
+    if (hint.isFPR() || oldest == InvalidFPRReg)
+        return hint;
+    return Location::fromFPR(oldest);
+}
+
+void BBQJIT::emitGetVectorLocal(uint32_t localIndex, Value& result)
+{
+    result = topValue(TypeKind::V128);
+
+    std::optional<FPRReg> source;
+    for (unsigned i = 0; i < m_knownVectors.size(); ++i) {
+        FPRReg reg = static_cast<FPRReg>(i);
+        if (!holdsLocal(reg) || m_knownVectors[i].local != localIndex)
+            continue;
+        source = reg;
+        if (m_fprAllocator.freeRegisters().contains(reg, Width128))
+            break;
+    }
+
+    if (!source) {
+        Location resultLocation = allocate(result);
+        emitLoad(Value::fromLocal(TypeKind::V128, localIndex), resultLocation);
+        setKnownVector(resultLocation.asFPR(), { localIndex, false });
+        LOG_INSTRUCTION("GetLocal", localIndex, RESULT(result));
+        return;
+    }
+
+    KnownVector known = m_knownVectors[*source];
+    if (m_fprAllocator.freeRegisters().contains(*source, Width128)) {
+        m_fprAllocator.bind(*source, RegisterBinding::fromValue(result), nextLRUKey());
+        bind(result, Location::fromFPR(*source));
+    } else {
+        // The other value with this register can be evicted to make room, but what it leaves there is the same.
+        Location resultLocation = allocate(result);
+        m_jit.moveVector(*source, resultLocation.asFPR());
+    }
+    setKnownVector(locationOf(result).asFPR(), known);
+    LOG_INSTRUCTION("GetLocal", localIndex, RESULT(result));
+}
+
+void BBQJIT::emitSetVectorLocal(uint32_t localIndex, Value value)
+{
+    Location valueLocation = loadIfNecessary(value);
+    bool upperHalvesAreZero = hasZeroUpperHalves(valueLocation);
+    emitStore(value, locationOf(Value::fromLocal(TypeKind::V128, localIndex)));
+    consume(value);
+
+    forgetKnownVectorsOfLocal(localIndex);
+    setKnownVector(valueLocation.asFPR(), { localIndex, upperHalvesAreZero });
+    LOG_INSTRUCTION("SetLocal", localIndex, value);
+}
+
+void BBQJIT::emitTeeVectorLocal(uint32_t localIndex, Value value, Value& result)
+{
+    emitSetVectorLocal(localIndex, value);
+    // That leaves the vector in a free register which is known to hold the local.
+    emitGetVectorLocal(localIndex, result);
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDLoad(ExpressionType pointer, uint32_t uoffset, ExpressionType& result, uint8_t memoryIndex)
+{
+    result = emitCheckAndPrepareAndMaterializePointerApply(pointer, uoffset, bytesForWidth(Width::Width128), memoryIndex, [&](auto location) -> Value {
+        consume(pointer);
+        Value result = topValue(TypeKind::V128);
+        Location resultLocation = allocate(result);
+        m_jit.loadVectorUnaligned(location, resultLocation.asFPR());
+        LOG_INSTRUCTION("V128Load", pointer, uoffset, RESULT(result));
+        return result;
+    });
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDStore(ExpressionType value, ExpressionType pointer, uint32_t uoffset, uint8_t memoryIndex)
+{
+    emitCheckAndPrepareAndMaterializePointerApply(pointer, uoffset, bytesForWidth(Width::Width128), memoryIndex, [&](auto location) -> void {
+        Location valueLocation = loadIfNecessary(value);
+        consume(pointer);
+        consume(value);
+        m_jit.storeVectorUnaligned(valueLocation.asFPR(), location);
+        LOG_INSTRUCTION("V128Store", pointer, uoffset, value, valueLocation);
+    });
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDSplat(SIMDLane lane, ExpressionType value, ExpressionType& result)
+{
+    if (value.isConst()) {
+        v128_t constant;
+        switch (lane) {
+        case SIMDLane::i8x16:
+            constant = v128_t { static_cast<uint8_t>(value.asI32()) * 0x0101010101010101ull, static_cast<uint8_t>(value.asI32()) * 0x0101010101010101ull };
+            break;
+        case SIMDLane::i16x8:
+            constant = v128_t { static_cast<uint16_t>(value.asI32()) * 0x0001000100010001ull, static_cast<uint16_t>(value.asI32()) * 0x0001000100010001ull };
+            break;
+        case SIMDLane::i32x4:
+        case SIMDLane::f32x4: {
+            uint32_t bits = lane == SIMDLane::i32x4 ? static_cast<uint32_t>(value.asI32()) : std::bit_cast<uint32_t>(value.asF32());
+            constant = v128_t { bits * 0x0000000100000001ull, bits * 0x0000000100000001ull };
+            break;
+        }
+        case SIMDLane::i64x2:
+        case SIMDLane::f64x2: {
+            uint64_t bits = lane == SIMDLane::i64x2 ? static_cast<uint64_t>(value.asI64()) : std::bit_cast<uint64_t>(value.asF64());
+            constant = v128_t { bits, bits };
+            break;
+        }
+        default:
+            RELEASE_ASSERT_NOT_REACHED();
+        }
+        consume(value);
+        result = addSIMDConstant(constant);
+        return { };
+    }
+
+    Location valueLocation = loadIfNecessary(value);
+    consume(value);
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+    LOG_INSTRUCTION("VectorSplat", lane, value, valueLocation, RESULT(result));
+
+    if (valueLocation.isGPR2())
+        m_jit.vectorSplatInt64(valueLocation.asGPRhi(), valueLocation.asGPRlo(), resultLocation.asFPR());
+    else if (valueLocation.isGPR())
+        m_jit.vectorSplat(lane, valueLocation.asGPR(), resultLocation.asFPR());
+    else
+        m_jit.vectorSplat(lane, valueLocation.asFPR(), resultLocation.asFPR());
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDShuffle(v128_t imm, ExpressionType a, ExpressionType b, ExpressionType& result)
+{
+    Location aLocation = loadIfNecessary(a);
+    Location bLocation = loadIfNecessary(b);
+    consume(a);
+    consume(b);
+
+    // The result must not be in a register of the operands.
+    ScratchScope<0, 0> operands(*this, aLocation, bLocation);
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+
+    LOG_INSTRUCTION("VectorShuffle", a, aLocation, b, bLocation, RESULT(result));
+
+    if (m_jit.tryVectorShuffle(imm, aLocation.asFPR(), bLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR))
+        return { };
+
+    bool usesA = false;
+    bool usesB = false;
+    for (uint8_t& index : imm.u8x16) {
+        if (aLocation == bLocation)
+            index &= 15;
+        (index < 16 ? usesA : usesB) = true;
+    }
+    ASSERT(usesA || usesB);
+
+    if (!usesA || !usesB) {
+        for (uint8_t& index : imm.u8x16)
+            index &= 15;
+        materializeVectorConstant(imm, Location::fromFPR(wasmScratchFPR));
+        m_jit.vectorTableLookup((usesA ? aLocation : bLocation).asFPR(), 1, wasmScratchFPR, resultLocation.asFPR());
+        return { };
+    }
+
+    // VTBL takes up to four registers of 64 bits as its table, if they have numbers in a row.
+    if (aLocation.asFPR() + 1 == bLocation.asFPR() || bLocation.asFPR() + 1 == aLocation.asFPR()) {
+        bool isSwapped = bLocation.asFPR() < aLocation.asFPR();
+        if (isSwapped) {
+            for (uint8_t& index : imm.u8x16)
+                index ^= 16;
+        }
+        materializeVectorConstant(imm, Location::fromFPR(wasmScratchFPR));
+        m_jit.vectorTableLookup((isSwapped ? bLocation : aLocation).asFPR(), 2, wasmScratchFPR, resultLocation.asFPR());
+        return { };
+    }
+
+    // One table after the other. An index outside gives 0 in the first, and leaves what is there in the second. With all bits
+    // turned around each index is outside in one of the two.
+    for (uint8_t& index : imm.u8x16) {
+        if (index >= 16)
+            index = ~(index - 16);
+    }
+    materializeVectorConstant(imm, Location::fromFPR(wasmScratchFPR));
+    m_jit.vectorTableLookup(aLocation.asFPR(), 1, wasmScratchFPR, resultLocation.asFPR());
+    m_jit.vectorNot(wasmScratchFPR, wasmScratchFPR);
+    m_jit.vectorTableLookupAndKeep(bLocation.asFPR(), wasmScratchFPR, resultLocation.asFPR());
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDShift(SIMDLaneOperation op, SIMDInfo info, ExpressionType src, ExpressionType shift, ExpressionType& result)
+{
+    int32_t mask = elementByteSize(info.lane) * CHAR_BIT - 1;
+    Location srcLocation = loadIfNecessary(src);
+    Location shiftLocation;
+    if (!shift.isConst())
+        shiftLocation = loadIfNecessary(shift);
+    consume(src);
+    consume(shift);
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+
+    LOG_INSTRUCTION("Vector", op, src, srcLocation, shift, shiftLocation, RESULT(result));
+
+    if (shift.isConst()) {
+        TrustedImm32 shiftImm(shift.asI32() & mask);
+        if (!shiftImm.m_value)
+            m_jit.moveVector(srcLocation.asFPR(), resultLocation.asFPR());
+        else if (op == SIMDLaneOperation::Shl)
+            m_jit.vectorShl8(info, srcLocation.asFPR(), shiftImm, resultLocation.asFPR());
+        else if (info.signMode == SIMDSignMode::Signed)
+            m_jit.vectorSshr8(info, srcLocation.asFPR(), shiftImm, resultLocation.asFPR());
+        else
+            m_jit.vectorUshr8(info, srcLocation.asFPR(), shiftImm, resultLocation.asFPR());
+        if (info.lane == SIMDLane::i64x2 && op == SIMDLaneOperation::Shr && info.signMode == SIMDSignMode::Unsigned && shiftImm.m_value >= 32)
+            setHasZeroUpperHalves(resultLocation);
+        return { };
+    }
+
+    m_jit.and32(TrustedImm32(mask), shiftLocation.asGPR(), wasmScratchGPR);
+    if (op == SIMDLaneOperation::Shr)
+        m_jit.neg32(wasmScratchGPR); // NEON shifts to the right by shifting to the left by a negative number.
+    m_jit.vectorSplatInt8(wasmScratchGPR, wasmScratchFPR);
+    if (info.signMode == SIMDSignMode::Signed)
+        m_jit.vectorSshl(info, srcLocation.asFPR(), wasmScratchFPR, resultLocation.asFPR());
+    else
+        m_jit.vectorUshl(info, srcLocation.asFPR(), wasmScratchFPR, resultLocation.asFPR());
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDExtmul(SIMDLaneOperation op, SIMDInfo info, ExpressionType left, ExpressionType right, ExpressionType& result)
+{
+    ASSERT(info.signMode != SIMDSignMode::None);
+
+    Location leftLocation = loadIfNecessary(left);
+    Location rightLocation = loadIfNecessary(right);
+    consume(left);
+    consume(right);
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+
+    LOG_INSTRUCTION("Vector", op, left, leftLocation, right, rightLocation, RESULT(result));
+
+    if (op == SIMDLaneOperation::ExtmulLow)
+        m_jit.vectorMulLow(info, leftLocation.asFPR(), rightLocation.asFPR(), resultLocation.asFPR());
+    else
+        m_jit.vectorMulHigh(info, leftLocation.asFPR(), rightLocation.asFPR(), resultLocation.asFPR());
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDLoadSplat(SIMDLaneOperation op, ExpressionType pointer, uint32_t uoffset, ExpressionType& result, uint8_t memoryIndex)
+{
+    Width width;
+    switch (op) {
+    case SIMDLaneOperation::LoadSplat8:
+        width = Width::Width8;
+        break;
+    case SIMDLaneOperation::LoadSplat16:
+        width = Width::Width16;
+        break;
+    case SIMDLaneOperation::LoadSplat32:
+        width = Width::Width32;
+        break;
+    case SIMDLaneOperation::LoadSplat64:
+        width = Width::Width64;
+        break;
+    default:
+        RELEASE_ASSERT_NOT_REACHED();
+    }
+    result = emitCheckAndPrepareAndMaterializePointerApply(pointer, uoffset, bytesForWidth(width), memoryIndex, [&](auto location) -> Value {
+        consume(pointer);
+        Value result = topValue(TypeKind::V128);
+        Location resultLocation = allocate(result);
+
+        LOG_INSTRUCTION("Vector", op, pointer, uoffset, RESULT(result));
+
+        switch (width) {
+        case Width::Width8:
+            m_jit.vectorLoad8Splat(location, resultLocation.asFPR());
+            break;
+        case Width::Width16:
+            m_jit.vectorLoad16Splat(location, resultLocation.asFPR());
+            break;
+        case Width::Width32:
+            m_jit.vectorLoad32Splat(location, resultLocation.asFPR());
+            break;
+        default:
+            m_jit.vectorLoad64Splat(location, resultLocation.asFPR());
+            break;
+        }
+        return result;
+    });
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDLoadLane(SIMDLaneOperation op, ExpressionType pointer, ExpressionType vector, uint32_t uoffset, uint8_t laneIndex, ExpressionType& result, uint8_t memoryIndex)
+{
+    SIMDLane lane;
+    switch (op) {
+    case SIMDLaneOperation::LoadLane8:
+        lane = SIMDLane::i8x16;
+        break;
+    case SIMDLaneOperation::LoadLane16:
+        lane = SIMDLane::i16x8;
+        break;
+    case SIMDLaneOperation::LoadLane32:
+        lane = SIMDLane::i32x4;
+        break;
+    case SIMDLaneOperation::LoadLane64:
+        lane = SIMDLane::i64x2;
+        break;
+    default:
+        RELEASE_ASSERT_NOT_REACHED();
+    }
+    result = emitCheckAndPrepareAndMaterializePointerApply(pointer, uoffset, elementByteSize(lane), memoryIndex, [&](auto location) -> Value {
+        Location vectorLocation = loadIfNecessary(vector);
+        consume(pointer);
+        consume(vector);
+        Value result = topValue(TypeKind::V128);
+        Location resultLocation = allocateWithHint(result, vectorLocation);
+
+        LOG_INSTRUCTION("Vector", op, pointer, uoffset, vector, vectorLocation, RESULT(result));
+
+        m_jit.moveVector(vectorLocation.asFPR(), resultLocation.asFPR());
+        m_jit.vectorLoadLane(lane, location, TrustedImm32(laneIndex), resultLocation.asFPR());
+        return result;
+    });
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDStoreLane(SIMDLaneOperation op, ExpressionType pointer, ExpressionType vector, uint32_t uoffset, uint8_t laneIndex, uint8_t memoryIndex)
+{
+    SIMDLane lane;
+    switch (op) {
+    case SIMDLaneOperation::StoreLane8:
+        lane = SIMDLane::i8x16;
+        break;
+    case SIMDLaneOperation::StoreLane16:
+        lane = SIMDLane::i16x8;
+        break;
+    case SIMDLaneOperation::StoreLane32:
+        lane = SIMDLane::i32x4;
+        break;
+    case SIMDLaneOperation::StoreLane64:
+        lane = SIMDLane::i64x2;
+        break;
+    default:
+        RELEASE_ASSERT_NOT_REACHED();
+    }
+    emitCheckAndPrepareAndMaterializePointerApply(pointer, uoffset, elementByteSize(lane), memoryIndex, [&](auto location) -> void {
+        Location vectorLocation = loadIfNecessary(vector);
+        consume(pointer);
+        consume(vector);
+
+        LOG_INSTRUCTION("Vector", op, vector, vectorLocation, pointer, uoffset);
+
+        m_jit.vectorStoreLane(lane, vectorLocation.asFPR(), location, TrustedImm32(laneIndex));
+    });
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDLoadExtend(SIMDLaneOperation op, ExpressionType pointer, uint32_t uoffset, ExpressionType& result, uint8_t memoryIndex)
+{
+    SIMDLane lane;
+    SIMDSignMode signMode;
+    switch (op) {
+    case SIMDLaneOperation::LoadExtend8U:
+        lane = SIMDLane::i16x8;
+        signMode = SIMDSignMode::Unsigned;
+        break;
+    case SIMDLaneOperation::LoadExtend8S:
+        lane = SIMDLane::i16x8;
+        signMode = SIMDSignMode::Signed;
+        break;
+    case SIMDLaneOperation::LoadExtend16U:
+        lane = SIMDLane::i32x4;
+        signMode = SIMDSignMode::Unsigned;
+        break;
+    case SIMDLaneOperation::LoadExtend16S:
+        lane = SIMDLane::i32x4;
+        signMode = SIMDSignMode::Signed;
+        break;
+    case SIMDLaneOperation::LoadExtend32U:
+        lane = SIMDLane::i64x2;
+        signMode = SIMDSignMode::Unsigned;
+        break;
+    case SIMDLaneOperation::LoadExtend32S:
+        lane = SIMDLane::i64x2;
+        signMode = SIMDSignMode::Signed;
+        break;
+    default:
+        RELEASE_ASSERT_NOT_REACHED();
+    }
+    result = emitCheckAndPrepareAndMaterializePointerApply(pointer, uoffset, sizeof(double), memoryIndex, [&](auto location) -> Value {
+        consume(pointer);
+        Value result = topValue(TypeKind::V128);
+        Location resultLocation = allocate(result);
+
+        LOG_INSTRUCTION("Vector", op, pointer, uoffset, RESULT(result));
+
+        m_jit.vectorLoad64Extend(SIMDInfo { lane, signMode }, location, resultLocation.asFPR());
+        if (op == SIMDLaneOperation::LoadExtend32U)
+            setHasZeroUpperHalves(resultLocation);
+        return result;
+    });
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDLoadPad(SIMDLaneOperation op, ExpressionType pointer, uint32_t uoffset, ExpressionType& result, uint8_t memoryIndex)
+{
+    result = emitCheckAndPrepareAndMaterializePointerApply(pointer, uoffset, op == SIMDLaneOperation::LoadPad32 ? sizeof(float) : sizeof(double), memoryIndex, [&](auto location) -> Value {
+        consume(pointer);
+        Value result = topValue(TypeKind::V128);
+        Location resultLocation = allocate(result);
+
+        LOG_INSTRUCTION("Vector", op, pointer, uoffset, RESULT(result));
+
+        if (op == SIMDLaneOperation::LoadPad32) {
+            m_jit.vectorLoad32Zero(location, resultLocation.asFPR());
+            setHasZeroUpperHalves(resultLocation);
+        } else {
+            ASSERT(op == SIMDLaneOperation::LoadPad64);
+            m_jit.vectorLoad64Zero(location, resultLocation.asFPR());
+        }
+        return result;
+    });
+    return { };
+}
+
+void BBQJIT::materializeVectorConstant(v128_t value, Location result)
+{
+    if (!m_jit.tryMove128ToVector(value, result.asFPR()))
+        m_jit.loadVector(TrustedImmPtr(m_callee.addVectorConstant(value)), result.asFPR());
+}
+
+[[nodiscard]] ExpressionType BBQJIT::addSIMDConstant(v128_t value)
+{
+    Value result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+    materializeVectorConstant(value, resultLocation);
+    if (!value.u32x4[1] && !value.u32x4[3])
+        setHasZeroUpperHalves(resultLocation);
+    LOG_INSTRUCTION("V128Const", value, RESULT(result));
+    return result;
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDExtractLane(SIMDInfo info, uint8_t lane, Value value, Value& result)
+{
+    Location valueLocation = loadIfNecessary(value);
+    consume(value);
+
+    result = topValue(simdScalarType(info.lane).kind);
+    Location resultLocation = allocate(result);
+    LOG_INSTRUCTION("VectorExtractLane", info.lane, lane, value, valueLocation, RESULT(result));
+
+    if (scalarTypeIsFloatingPoint(info.lane))
+        m_jit.vectorExtractLane(info.lane, TrustedImm32(lane), valueLocation.asFPR(), resultLocation.asFPR());
+    else if (info.lane == SIMDLane::i64x2)
+        m_jit.vectorExtractLaneInt64(TrustedImm32(lane), valueLocation.asFPR(), resultLocation.asGPRhi(), resultLocation.asGPRlo());
+    else
+        m_jit.vectorExtractLane(info.lane, info.signMode, TrustedImm32(lane), valueLocation.asFPR(), resultLocation.asGPR());
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDReplaceLane(SIMDInfo info, uint8_t lane, ExpressionType vector, ExpressionType scalar, ExpressionType& result)
+{
+    Location vectorLocation = loadIfNecessary(vector);
+    Location scalarLocation;
+    if (scalar.isConst()) {
+        if (scalar.isFloat())
+            scalarLocation = Location::fromFPR(wasmScratchFPR);
+        else if (info.lane == SIMDLane::i64x2)
+            scalarLocation = Location::fromGPR2(wasmScratchGPR2, wasmScratchGPR);
+        else
+            scalarLocation = Location::fromGPR(wasmScratchGPR);
+        emitMoveConst(scalar, scalarLocation);
+    } else
+        scalarLocation = loadIfNecessary(scalar);
+    consume(vector);
+    consume(scalar);
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocateWithHint(result, vectorLocation);
+
+    LOG_INSTRUCTION("VectorReplaceLane", info.lane, lane, vector, vectorLocation, scalar, scalarLocation, RESULT(result));
+
+    m_jit.moveVector(vectorLocation.asFPR(), resultLocation.asFPR());
+    if (scalarLocation.isFPR())
+        m_jit.vectorReplaceLane(info.lane, TrustedImm32(lane), scalarLocation.asFPR(), resultLocation.asFPR());
+    else if (scalarLocation.isGPR2())
+        m_jit.vectorReplaceLaneInt64(TrustedImm32(lane), scalarLocation.asGPRhi(), scalarLocation.asGPRlo(), resultLocation.asFPR());
+    else
+        m_jit.vectorReplaceLane(info.lane, TrustedImm32(lane), scalarLocation.asGPR(), resultLocation.asFPR());
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDI_V(SIMDLaneOperation op, SIMDInfo info, ExpressionType value, ExpressionType& result)
+{
+    Location valueLocation = loadIfNecessary(value);
+    consume(value);
+
+    result = topValue(TypeKind::I32);
+    Location resultLocation = allocate(result);
+
+    LOG_INSTRUCTION("Vector", op, value, valueLocation, RESULT(result));
+
+    switch (op) {
+    case SIMDLaneOperation::Bitmask:
+        m_jit.vectorBitmask(info, valueLocation.asFPR(), resultLocation.asGPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::AnyTrue:
+        m_jit.vectorAnyTrue(valueLocation.asFPR(), resultLocation.asGPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::AllTrue:
+        m_jit.vectorAllTrue(info, valueLocation.asFPR(), resultLocation.asGPR(), wasmScratchFPR);
+        return { };
+    default:
+        RELEASE_ASSERT_NOT_REACHED();
+        return { };
+    }
+}
+
+BBQJIT::Jump BBQJIT::emitBranchIfVectorTestFails(SIMDLaneOperation op, SIMDInfo info, Location location)
+{
+    if (op == SIMDLaneOperation::AnyTrue)
+        return m_jit.branchVectorAnyTrue(ResultCondition::Zero, location.asFPR(), wasmScratchFPR);
+    ASSERT(op == SIMDLaneOperation::AllTrue);
+    return m_jit.branchVectorAllTrue(ResultCondition::Zero, info, location.asFPR(), wasmScratchFPR);
+}
+
+// These two are addFusedBranchCompare() and addFusedIfCompare() for one operand that is never a constant.
+[[nodiscard]] PartialResult BBQJIT::addFusedBranchVectorTest(SIMDLaneOperation op, SIMDInfo info, ControlType& target, ExpressionType operand, std::span<TypedExpression> results)
+{
+    Location operandLocation = loadIfNecessary(operand);
+    consume(operand);
+
+    LOG_INSTRUCTION("BranchVectorTest", op, operand, operandLocation);
+
+    forgetKnownVectors();
+    currentControlData().flushAtBlockBoundary(*this, 0, results, false);
+    Jump ifNotTaken = emitBranchIfVectorTestFails(op, info, operandLocation);
+    currentControlData().addExit(*this, target.targetLocations(), results);
+    target.addBranch(m_jit.jump());
+    ifNotTaken.link(&m_jit);
+    currentControlData().finalizeBlock(*this, target.targetLocations().size(), results, true);
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addFusedIfVectorTest(SIMDLaneOperation op, SIMDInfo info, ExpressionType operand, BlockSignature&& signature, std::span<TypedExpression> args, ControlType& result)
+{
+    auto enclosingStack = m_parser->expressionStack();
+    Location operandLocation = loadIfNecessary(operand);
+    RegisterSet liveScratchFPRs;
+    liveScratchFPRs.add(operandLocation.asFPR(), Width128);
+    consume(operand);
+    forgetKnownVectors();
+
+    auto height = currentControlData().enclosedHeight() + currentControlData().implicitSlots() + (enclosingStack.size() - args.size());
+    result = ControlData(*this, BlockType::If, WTF::move(signature), height, RegisterSet { }, liveScratchFPRs);
+    currentControlData().flushAndSingleExit(*this, result, enclosingStack, true, false);
+
+    LOG_INSTRUCTION("IfVectorTest", op, result.signature(), operand, operandLocation);
+    LOG_INDENT();
+
+    result.startBlock(*this, args);
+    result.setIfBranch(emitBranchIfVectorTestFails(op, info, operandLocation));
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDV_V(SIMDLaneOperation op, SIMDInfo info, ExpressionType value, ExpressionType& result)
+{
+    Location valueLocation = loadIfNecessary(value);
+    consume(value);
+
+    switch (op) {
+    case SIMDLaneOperation::Ceil:
+    case SIMDLaneOperation::Floor:
+    case SIMDLaneOperation::Trunc:
+    case SIMDLaneOperation::Nearest: {
+        // These read their operand after they begin to write the result.
+        ScratchScope<0, 1> scratches(*this, valueLocation);
+        result = topValue(TypeKind::V128);
+        Location resultLocation = allocate(result);
+        LOG_INSTRUCTION("Vector", op, value, valueLocation, RESULT(result));
+
+        if (op == SIMDLaneOperation::Ceil)
+            m_jit.vectorCeil(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR, scratches.fpr(0));
+        else if (op == SIMDLaneOperation::Floor)
+            m_jit.vectorFloor(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR, scratches.fpr(0));
+        else if (op == SIMDLaneOperation::Trunc)
+            m_jit.vectorTrunc(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR, scratches.fpr(0));
+        else
+            m_jit.vectorNearest(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR, scratches.fpr(0));
+        return { };
+    }
+    default:
+        break;
+    }
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+    LOG_INSTRUCTION("Vector", op, value, valueLocation, RESULT(result));
+
+    switch (op) {
+    case SIMDLaneOperation::Demote:
+        m_jit.vectorDemote(valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Promote:
+        m_jit.vectorPromote(valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Abs:
+        m_jit.vectorAbs(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Popcnt:
+        ASSERT(info.lane == SIMDLane::i8x16);
+        m_jit.vectorPopcnt(valueLocation.asFPR(), resultLocation.asFPR());
+        return { };
+    case SIMDLaneOperation::Sqrt:
+        m_jit.vectorSqrt(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::ExtaddPairwise:
+        m_jit.vectorExtaddPairwise(info, valueLocation.asFPR(), resultLocation.asFPR());
+        return { };
+    case SIMDLaneOperation::Convert:
+        m_jit.vectorConvert(info, valueLocation.asFPR(), resultLocation.asFPR());
+        return { };
+    case SIMDLaneOperation::ConvertLow:
+        m_jit.vectorConvertLow(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::ExtendHigh:
+        m_jit.vectorExtendHigh(info, valueLocation.asFPR(), resultLocation.asFPR());
+        if (info.lane == SIMDLane::i64x2 && info.signMode == SIMDSignMode::Unsigned)
+            setHasZeroUpperHalves(resultLocation);
+        return { };
+    case SIMDLaneOperation::ExtendLow:
+        m_jit.vectorExtendLow(info, valueLocation.asFPR(), resultLocation.asFPR());
+        if (info.lane == SIMDLane::i64x2 && info.signMode == SIMDSignMode::Unsigned)
+            setHasZeroUpperHalves(resultLocation);
+        return { };
+    case SIMDLaneOperation::TruncSat:
+        m_jit.vectorTruncSat(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Not:
+        m_jit.vectorNot(valueLocation.asFPR(), resultLocation.asFPR());
+        return { };
+    case SIMDLaneOperation::Neg:
+        m_jit.vectorNeg(info, valueLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+        return { };
+    default: // Options turn relaxed SIMD off on 32-bit.
+        RELEASE_ASSERT_NOT_REACHED();
+        return { };
+    }
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDBitwiseSelect(ExpressionType left, ExpressionType right, ExpressionType selector, ExpressionType& result)
+{
+    Location leftLocation = loadIfNecessary(left);
+    Location rightLocation = loadIfNecessary(right);
+    Location selectorLocation = loadIfNecessary(selector);
+    consume(left);
+    consume(right);
+    consume(selector);
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+
+    LOG_INSTRUCTION("VectorBitwiseSelect", left, leftLocation, right, rightLocation, selector, selectorLocation, RESULT(result));
+
+    m_jit.vectorBitwiseSelect(leftLocation.asFPR(), rightLocation.asFPR(), selectorLocation.asFPR(), resultLocation.asFPR());
+    return { };
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDRelOp(SIMDLaneOperation op, SIMDInfo info, ExpressionType left, ExpressionType right, B3::Air::Arg relOp, ExpressionType& result)
+{
+    Location leftLocation = loadIfNecessary(left);
+    Location rightLocation = loadIfNecessary(right);
+    consume(left);
+    consume(right);
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+
+    LOG_INSTRUCTION("Vector", op, left, leftLocation, right, rightLocation, RESULT(result));
+
+    if (scalarTypeIsFloatingPoint(info.lane))
+        m_jit.compareFloatingPointVector(relOp.asDoubleCondition(), info, leftLocation.asFPR(), rightLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+    else
+        m_jit.compareIntegerVector(relOp.asRelationalCondition(), info, leftLocation.asFPR(), rightLocation.asFPR(), resultLocation.asFPR(), wasmScratchFPR);
+    return { };
+}
+
+void BBQJIT::emitVectorMul(SIMDInfo info, Location left, Location right, Location result)
+{
+    if (info.lane == SIMDLane::i64x2) {
+        ScratchScope<0, 1> scratches(*this, left, right, result);
+        m_jit.vectorMulInt64(left.asFPR(), right.asFPR(), result.asFPR(), wasmScratchFPR, scratches.fpr(0));
+    } else
+        m_jit.vectorMul(info, left.asFPR(), right.asFPR(), result.asFPR());
+}
+
+[[nodiscard]] PartialResult BBQJIT::addSIMDV_VV(SIMDLaneOperation op, SIMDInfo info, ExpressionType left, ExpressionType right, ExpressionType& result)
+{
+    Location leftLocation = loadIfNecessary(left);
+    Location rightLocation = loadIfNecessary(right);
+    consume(left);
+    consume(right);
+    bool leftHasZeroUpperHalves = hasZeroUpperHalves(leftLocation);
+    bool rightHasZeroUpperHalves = hasZeroUpperHalves(rightLocation);
+
+    result = topValue(TypeKind::V128);
+    Location resultLocation = allocate(result);
+
+    LOG_INSTRUCTION("Vector", op, left, leftLocation, right, rightLocation, RESULT(result));
+
+    FPRReg leftFPR = leftLocation.asFPR();
+    FPRReg rightFPR = rightLocation.asFPR();
+    FPRReg resultFPR = resultLocation.asFPR();
+    switch (op) {
+    case SIMDLaneOperation::And:
+        m_jit.vectorAnd(leftFPR, rightFPR, resultFPR);
+        if (leftHasZeroUpperHalves || rightHasZeroUpperHalves)
+            setHasZeroUpperHalves(resultLocation);
+        return { };
+    case SIMDLaneOperation::Andnot:
+        m_jit.vectorAndnot(leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::Or:
+        m_jit.vectorOr(leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::Xor:
+        m_jit.vectorXor(leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::AvgRound:
+        m_jit.vectorAvgRound(info, leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::DotProduct:
+        m_jit.vectorDotProduct(leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Add:
+        m_jit.vectorAdd(info, leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::Sub:
+        m_jit.vectorSub(info, leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::Mul:
+        if (info.lane == SIMDLane::i64x2 && leftHasZeroUpperHalves && rightHasZeroUpperHalves)
+            m_jit.vectorMulInt64OfUInt32(leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        else
+            emitVectorMul(info, leftLocation, rightLocation, resultLocation);
+        return { };
+    case SIMDLaneOperation::MulSat:
+        m_jit.vectorMulSat(leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::Div:
+        m_jit.vectorDiv(info, leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Pmax:
+        m_jit.vectorPmax(info, leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Pmin:
+        m_jit.vectorPmin(info, leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Max:
+        m_jit.vectorMax(info, leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Min:
+        m_jit.vectorMin(info, leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Swizzle:
+        m_jit.vectorSwizzle(leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::Narrow:
+        m_jit.vectorNarrow(info, leftFPR, rightFPR, resultFPR, wasmScratchFPR);
+        return { };
+    case SIMDLaneOperation::AddSat:
+        m_jit.vectorAddSat(info, leftFPR, rightFPR, resultFPR);
+        return { };
+    case SIMDLaneOperation::SubSat:
+        m_jit.vectorSubSat(info, leftFPR, rightFPR, resultFPR);
+        return { };
+    default: // Options turn relaxed SIMD off on 32-bit.
+        RELEASE_ASSERT_NOT_REACHED();
+        return { };
+    }
+}
+
+#else // ENABLE(WEBASSEMBLY_SIMD)
+
 void NODELETE BBQJIT::notifyFunctionUsesSIMD()
 {
     m_usesSIMD = false;
@@ -3234,11 +4194,12 @@ ExpressionType BBQJIT::addSIMDConstant(v128_t)
     return { };
 }
 
+#endif // ENABLE(WEBASSEMBLY_SIMD)
+
 [[nodiscard]] PartialResult BBQJIT::addSIMDRelaxedFMA(SIMDLaneOperation, SIMDInfo, ExpressionType, ExpressionType, ExpressionType, ExpressionType&)
 {
     UNREACHABLE_FOR_PLATFORM();
     return { };
-
 }
 
 void BBQJIT::emitStoreConst(Value constant, Location loc)
@@ -3415,7 +4376,8 @@ void BBQJIT::emitMoveMemory(TypeKind type, Location src, Location dst)
         m_jit.transfer32(src.asAddress().withOffset(4), dst.asAddress().withOffset(4));
         break;
     case TypeKind::V128:
-        m_jit.transferVector(src.asAddress(), dst.asAddress());
+        // All of it is read before any of it is written: the two may overlap by half.
+        m_jit.moveVector(src.asAddress(), dst.asAddress(), wasmScratchFPR);
         break;
     default:
         RELEASE_ASSERT_NOT_REACHED_WITH_MESSAGE("Unimplemented type kind move.");

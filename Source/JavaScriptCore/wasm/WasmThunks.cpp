@@ -137,6 +137,27 @@ MacroAssemblerCodeRef<JITThunkPtrTag> throwStackOverflowFromWasmThunkGenerator(c
 }
 
 #if ENABLE(WEBASSEMBLY_BBQJIT)
+static RegisterSet argumentRegisters()
+{
+    RegisterSet registers;
+    for (auto regs : wasmCallingConvention().jsrArgs)
+        registers.add(regs, IgnoreVectors);
+    for (auto reg : wasmCallingConvention().fprArgs) {
+#if CPU(ARM_THUMB2)
+        registers.add(reg, Width64);
+#if ENABLE(WEBASSEMBLY_SIMD)
+        if (Options::useWasmSIMD()) {
+            registers.add(MacroAssembler::vectorLowHalf(reg), Width64);
+            registers.add(MacroAssembler::vectorHighHalf(reg), Width64);
+        }
+#endif
+#else
+        registers.add(reg, Options::useWasmSIMD() ? Width128 : Width64);
+#endif
+    }
+    return registers;
+}
+
 MacroAssemblerCodeRef<JITThunkPtrTag> materializeBaselineDataGenerator(const AbstractLocker&)
 {
     CCallHelpers jit;
@@ -144,13 +165,7 @@ MacroAssemblerCodeRef<JITThunkPtrTag> materializeBaselineDataGenerator(const Abs
     jit.emitFunctionPrologue();
 
     const unsigned extraPaddingBytes = 0;
-    RegisterSet builder;
-    for (auto regs : wasmCallingConvention().jsrArgs)
-        builder.add(regs, IgnoreVectors);
-    for (auto reg : wasmCallingConvention().fprArgs)
-        builder.add(reg, Options::useWasmSIMD() ? Width128 : Width64);
-
-    auto registersToSpill = RegisterSet::registersToSaveForCCall(builder.normalizeWidths()).normalizeWidths();
+    auto registersToSpill = RegisterSet::registersToSaveForCCall(argumentRegisters().normalizeWidths()).normalizeWidths();
     unsigned numberOfStackBytesUsedForRegisterPreservation = ScratchRegisterAllocator::preserveRegistersToStackForCall(jit, registersToSpill, extraPaddingBytes);
 
     // We can clobber these argument registers now since we saved them and later we restore them.
@@ -205,13 +220,7 @@ MacroAssemblerCodeRef<JITThunkPtrTag> callPolymorphicCalleeGenerator(const Abstr
     needsPolyMaterialization.link(jit);
     jit.emitFunctionPrologue();
     const unsigned extraPaddingBytes = 0;
-    RegisterSet builder;
-    for (auto regs : wasmCallingConvention().jsrArgs)
-        builder.add(regs, IgnoreVectors);
-    for (auto reg : wasmCallingConvention().fprArgs)
-        builder.add(reg, Options::useWasmSIMD() ? Width128 : Width64);
-
-    auto registersToSpill = RegisterSet::registersToSaveForCCall(builder.normalizeWidths()).normalizeWidths();
+    auto registersToSpill = RegisterSet::registersToSaveForCCall(argumentRegisters().normalizeWidths()).normalizeWidths();
     unsigned numberOfStackBytesUsedForRegisterPreservation = ScratchRegisterAllocator::preserveRegistersToStackForCall(jit, registersToSpill, extraPaddingBytes);
 
     // We can clobber these argument registers now since we saved them and later we restore them.

@@ -81,6 +81,7 @@ public:
         ASSERT(m_bindings[reg] == RegisterBinding());
         dataLogLnIf(!m_logPrefix.isNull(), m_logPrefix, "\tBinding ", reg, " to ", binding);
         m_freeRegisters.remove(reg);
+        m_unchangedRegisters.remove(reg);
         m_bindings[reg] = WTF::move(binding);
         if (hint)
             m_spiller.setHint(reg, hint.value());
@@ -154,6 +155,12 @@ public:
         m_spiller.setHint(reg, hint);
     }
 
+    // A backend may know what is in a register, even after the register is free again. This says until when: nothing has been bound to
+    // it since setUnchanged(). Whatever writes to registers without binding them has to call forgetUnchanged().
+    void setUnchanged(Register reg) { m_unchangedRegisters.add(reg, registerWidth); }
+    bool isUnchanged(Register reg) const { return m_unchangedRegisters.contains(reg, registerWidth); }
+    void forgetUnchanged() { m_unchangedRegisters = { }; }
+
     void lock(Register reg) { m_spiller.lock(reg); }
     void unlock(Register reg) { m_spiller.unlock(reg); }
     bool isLocked(Register reg) const { return m_spiller.isLocked(reg); }
@@ -171,6 +178,7 @@ public:
     void reset()
     {
         m_freeRegisters = m_validRegisters;
+        m_unchangedRegisters = { };
         m_spiller = Spiller();
         m_spiller.initialize(m_validRegisters);
         m_bindings.fill(RegisterBinding());
@@ -275,6 +283,7 @@ private:
     ASCIILiteral m_logPrefix; // non-empty means log.
     RegisterSet m_validRegisters;
     RegisterSet m_freeRegisters;
+    RegisterSet m_unchangedRegisters;
     Spiller m_spiller;
     RegisterBindings m_bindings;
 };

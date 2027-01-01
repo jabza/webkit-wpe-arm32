@@ -1006,6 +1006,12 @@ PartialResult BBQJIT::addLocal(Type type, uint32_t numberOfLocals)
     // This is probably not ideal, we have infrastructure to support binding locals to registers, but
     // we currently can't track local versioning (meaning we can get SSA-style issues where assigning
     // to a local also updates all previous uses).
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (m_parser->typeOfLocal(localIndex).isV128()) {
+        emitGetVectorLocal(localIndex, result);
+        return { };
+    }
+#endif
     result = topValue(m_parser->typeOfLocal(localIndex).kind);
     Location resultLocation = allocate(result);
     emitLoad(Value::fromLocal(m_parser->typeOfLocal(localIndex).kind, localIndex), resultLocation);
@@ -1015,6 +1021,12 @@ PartialResult BBQJIT::addLocal(Type type, uint32_t numberOfLocals)
 
 [[nodiscard]] PartialResult BBQJIT::setLocal(uint32_t localIndex, Value value)
 {
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (m_parser->typeOfLocal(localIndex).isV128()) {
+        emitSetVectorLocal(localIndex, value);
+        return { };
+    }
+#endif
     if (!value.isConst())
         loadIfNecessary(value);
     Value local = Value::fromLocal(m_parser->typeOfLocal(localIndex).kind, localIndex);
@@ -1028,6 +1040,12 @@ PartialResult BBQJIT::addLocal(Type type, uint32_t numberOfLocals)
 [[nodiscard]] PartialResult BBQJIT::teeLocal(uint32_t localIndex, Value value, Value& result)
 {
     auto type = m_parser->typeOfLocal(localIndex);
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (type.isV128()) {
+        emitTeeVectorLocal(localIndex, value, result);
+        return { };
+    }
+#endif
     Value local = Value::fromLocal(type.kind, localIndex);
     if (value.isConst()) {
         Location localLocation = locationOf(local);
@@ -4509,7 +4527,7 @@ void BBQJIT::emitTailCall(FunctionSpaceIndex functionIndexSpace, const RTT& sign
             if (!arguments[i].value().isConst()) {
                 Location loc = locationOf(arguments[i]);
                 if (loc.isStack())
-                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(sizeof(Register)));
+                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(std::max<size_t>(sizeof(Register), arguments[i].value().size())));
             }
         }
         Checked<int32_t> topSourceOffsetFromFP = static_cast<int32_t>(roundUpToMultipleOf<stackAlignmentBytes()>(topSource));
@@ -4766,7 +4784,7 @@ void BBQJIT::emitIndirectTailCall(const char* opcode, const Value& callee, GPRRe
             if (!arguments[i].value().isConst()) {
                 Location loc = locationOf(arguments[i]);
                 if (loc.isStack())
-                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(sizeof(Register)));
+                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(std::max<size_t>(sizeof(Register), arguments[i].value().size())));
             }
         }
         Checked<int32_t> topSourceOffsetFromFP = static_cast<int32_t>(roundUpToMultipleOf<stackAlignmentBytes()>(topSource));
@@ -5037,6 +5055,10 @@ WasmOrigin BBQJIT::origin()
 ALWAYS_INLINE void BBQJIT::willParseOpcode()
 {
     OpType currentOpcode = m_parser->currentOpcode();
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (!keepsKnownVectors(currentOpcode))
+        forgetKnownVectors();
+#endif
     switch (currentOpcode) {
     case OpType::Ext1:
     case OpType::ExtGC:
@@ -5626,10 +5648,19 @@ void BBQJIT::emitShuffle(Vector<Value, N, OverflowHandler>& srcVector, Vector<Lo
     // for a pair of registers or of words on the stack, e.g. r1:r0 to r0:r1, or r1:r0 to r3:r2 and r3:r2 to r0:r1: move the halves.
     bool stackIsWritten = std::any_of(dstVector.begin(), dstVector.end(), [](Location dst) { return dst.isStack(); });
     for (size_t i = 0, size = srcVector.size(); i < size; ++i) {
-        if (srcVector[i].isConst() || !typeNeedsGPR2(srcVector[i].type()) || srcVector[i].type() == TypeKind::I31ref)
+        if (srcVector[i].isConst())
             continue;
         Location src = locationOf(srcVector[i]);
         Location dst = dstVector[i];
+        if (srcVector[i].type() == TypeKind::V128 && src.isStack() && dst.isStack() && src != dst) {
+            // Places on the stack are aligned to 8 bytes, so this one can overlap with two others by half, or with its own target.
+            srcVector[i] = Value::pinned(TypeKind::F64, src);
+            srcVector.append(Value::pinned(TypeKind::F64, Location::fromStack(src.asStackOffset() + static_cast<int32_t>(sizeof(double)))));
+            dstVector.append(Location::fromStack(dst.asStackOffset() + static_cast<int32_t>(sizeof(double))));
+            continue;
+        }
+        if (!typeNeedsGPR2(srcVector[i].type()) || srcVector[i].type() == TypeKind::I31ref)
+            continue;
         if (src == dst || !(src.isGPR2() || (src.isStack() && stackIsWritten)) || !(dst.isGPR2() || dst.isStack()))
             continue;
         auto half = [](Location pair, bool high) {
@@ -5685,6 +5716,11 @@ Location BBQJIT::allocateWithHint(Value value, Location hint)
 {
     if (value.isPinned())
         return value.asPinned();
+
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (m_usesSIMD && value.isFloat())
+        hint = registerForVector(hint);
+#endif
 
     Location result;
     if (value.isFloat())
