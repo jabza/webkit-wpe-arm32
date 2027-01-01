@@ -25,6 +25,7 @@ Open an issue to say what you're working on, so that two people don't do the sam
 - Nothing here is made for one product. Screens, buttons, sandboxes and drivers belong in the product's own project.
 - Tuning for one chip goes into [arm32/profiles](arm32/profiles), and mustn't make another chip slower.
 - A chip counts as supported when somebody runs the tests on a real one.
+- When sharing a result in [the test notes](arm32/docs/TESTS.md), give the tested commit, profile and toolchain. Say separately what passed in the shell, in a full browser and on the device. A site can still fail even when the engine tests pass. Leave out account and device identifiers.
 
 ## Licence of what you send
 

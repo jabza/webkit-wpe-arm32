@@ -21,6 +21,26 @@ To count instructions, build the small plugin first. Speed also needs WebKit's b
     arm32/fetch.sh PerformanceTests/JetStream2 PerformanceTests/SunSpider
     arm32/test/speed.py ours arm32/test/jsc.sh
 
+## OpenFlip, MSM8905 profile
+
+OpenFlip tested `44d8f92d` using Buildroot GCC 16.2.0, Thumb-2 hard float,
+the [MSM8905 preset](../profiles/msm8905.cmake) and its
+[environment](../profiles/msm8905.env). The ARM shell ran under QEMU
+10.2.1 emulating a Cortex-A7. No handset or live website was involved.
+
+| Check | Result |
+| --- | --- |
+| JSCOnly Release build | Linked with Capstone off. Compile logs confirmed Baseline, DFG and WebAssembly BBQ. |
+| Map and Set iteration | 145 eligible runs passed across 50 files, 49 default, 47 eager and 49 nocjit. Test directives excluded five runs. |
+| Generated regular expressions | All 1,500 matched Node 24.16.0 with the regexp JIT both on and off, seed 105. |
+| Generated WebAssembly | 300 programs matched Node, seeds 1 through 300, concurrent JIT off. |
+| Compiled code check | `no-c-loop.sh file` passed on the shared library. This QEMU build lacks plugin support. No dynamic instruction count or timing result. |
+| Complete WPE | Configuration and host compilation checked. Link, rendering, site compatibility and hardware remain unverified. |
+
+To select the same iteration cases with the shell for your profile:
+
+    arm32/test/tests.py --name msm8905-mapset --mode default,eager,nocjit --match '/((dfg-)?(map|set)-(iterator|iteration|iterators|forEach|set-iterator|set-iterators|set-for-of|set-stale-iterator|entries)(-|\.))' stress
+
 ## Results
 
 The engine as on `main` on 1 January 2027, `clang-18 -O2` for a Cortex-A7. "Eager" means that everything is compiled almost at once.
