@@ -406,7 +406,8 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
             // opusenc doesn't support the default 44.1 kHz sample rate, so fallback to 48 kHz. This
             // appears to be an unexpected behaviour from the encoding profile "restriction" API.
             // https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/4054
-            auto sampleRate = audioCapsName == "audio/x-opus"_s ? 48000 : settings.sampleRate();
+            // A microphone nobody asked a sample rate of says 0, which no encoder accepts: nothing was recorded.
+            auto sampleRate = audioCapsName == "audio/x-opus"_s || !settings.sampleRate() ? 48000 : settings.sampleRate();
 
             GRefPtr restrictionCaps = adoptGRef(gst_caps_new_simple("audio/x-raw", "rate", G_TYPE_INT, sampleRate, nullptr));
             GST_DEBUG("Setting audio restriction caps to %" GST_PTR_FORMAT, restrictionCaps.get());
