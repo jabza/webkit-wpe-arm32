@@ -2366,15 +2366,12 @@ public:
 
     void atomPatternCharacter(char32_t ch, MatchDirection matchDirection, unsigned inputPosition, unsigned frameLocation, Checked<unsigned> quantityMaxCount, QuantifierType quantityType, OptionSet<Flags> flags)
     {
-        if (flags.contains(Flags::IgnoreCase)) {
-            char32_t lo = u_tolower(ch);
-            char32_t hi = u_toupper(ch);
-
-            if (lo != hi) {
-                m_bodyDisjunction->terms.append(ByteTerm(lo, hi, inputPosition, frameLocation, quantityMaxCount, quantityType, flags));
-                m_bodyDisjunction->terms.last().m_matchDirection = matchDirection;
-                return;
-            }
+        // YarrPattern has already turned every other character that has twins into a character class. What is left
+        // matches itself only, even if Unicode gives it another case: /\u212a/i doesn't match "k" and /\u017f/i not "S".
+        if (flags.contains(Flags::IgnoreCase) && isASCIIAlpha(ch)) {
+            m_bodyDisjunction->terms.append(ByteTerm(toASCIILower(ch), toASCIIUpper(ch), inputPosition, frameLocation, quantityMaxCount, quantityType, flags));
+            m_bodyDisjunction->terms.last().m_matchDirection = matchDirection;
+            return;
         }
 
         m_bodyDisjunction->terms.append(ByteTerm(ch, inputPosition, frameLocation, quantityMaxCount, quantityType, flags));
