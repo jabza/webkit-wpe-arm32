@@ -1,0 +1,34 @@
+# Working together
+
+Send a pull request to `main`, or open an issue to say what you're working on, so that two people don't do the same thing.
+
+## Changes
+
+1. **One change, one commit.** The message says what was wrong, why this mends it, and how you know.
+2. **A test comes with it.** It fails without the change and passes with it. Engine tests go into `JSTests`, tools into `arm32/test`.
+3. **Say where you ran it**: on which chip, or in an emulator. Say so too if you didn't run something. Counted instructions aren't seconds.
+4. **Keep the change small.** Every line that differs from WebKit has to be carried into the next version. So don't tidy up or reformat WebKit's files.
+5. **Leave 64-bit as it is.** Put what only concerns 32-bit behind `USE(JSVALUE32_64)` or `CPU(ARM_THUMB2)`.
+6. **Take over, don't copy.** A fix from WebKit or another project keeps its author, and the commit says where it's from.
+
+## Devices and chips
+
+- Nothing here is made for one product. Screens, buttons, sandboxes and drivers belong in the product's own project.
+- Tuning for one chip goes into [arm32/profiles](arm32/profiles), and mustn't make another chip slower.
+- A chip counts as supported when somebody runs the tests on a real one.
+
+## Licence of what you send
+
+A change to an existing file has that file's licence. A new file inside the engine is BSD 2-Clause, as WebKit asks for, so that they could take it too. What's in `arm32` is MIT.
+
+## Security
+
+If the hole is in WebKit itself, tell security@webkit.org first, and don't open an issue here.
+
+## A new version of WebKit
+
+    arm32/upstream.sh COMMIT 2.54.7     # puts WebKit's state onto `upstream`
+    git merge --no-commit upstream      # on main
+    git add arm32/UPSTREAM && git commit
+    arm32/test/build.sh && arm32/test/no-c-loop.sh jsc arm32/test/jsc.sh
+    arm32/test/tests.py stress && arm32/test/tests.py wasm

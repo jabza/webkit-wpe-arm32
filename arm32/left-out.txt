@@ -1,0 +1,39 @@
+# What `upstream` leaves out of WebKit's own tree, one regular expression a line, matched from the start of a path.
+# Everything left out comes back with arm32/fetch.sh PATH.
+
+# Page tests and benchmarks: 400,000 files.
+LayoutTests/
+ManualTests/
+PerformanceTests/
+WebDriverTests/
+Websites/
+JSTests/test262/
+JSTests/ChakraCore/
+JSTests/microbenchmarks/
+JSTests/slowMicrobenchmarks/
+JSTests/wasm/wast-tests/
+JSTests/wasm/debugger/
+
+# Only for Apple, Windows, WebKit's own servers or its contributors' tools.
+Configurations/
+WebKit.xcworkspace/
+WebKitLibraries/
+TestExpectations/
+metadata/
+resources/
+Tools/CISupport/
+Tools/EditingHistory/
+Tools/IonGraph/
+Tools/MobileMiniBrowser/
+Tools/SwiftBrowser/
+Tools/WebEditingTester/
+Tools/WebKitBot/
+Tools/TestWebKitAPI/Resources/cocoa/
+\.(claude|codex|gemini|github)/
+\.(submitproject.*|metadata_never_index)$
+
+# WPE makes calls with GStreamer, not with this.
+Source/ThirdParty/libwebrtc/
+
+# Skia's own tests, pictures, websites and build systems. Its src, include, modules and third_party stay.
+Source/ThirdParty/skia/(?!(include|modules|src|third_party)/|(AUTHORS|CMakeLists\.txt|LICENSE|README|README\.WebKit|README\.chromium|WebKitSkiaConfig\.h)$)

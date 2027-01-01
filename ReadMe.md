@@ -1,173 +1,86 @@
-# WebKit
+# WebKit WPE for 32-bit ARM
 
-WebKit is a cross-platform web browser engine. On iOS and macOS, it powers Safari, Mail, Apple Books, and many other applications. For more information about WebKit, see the [WebKit project website](https://webkit.org/).
+An unofficial fork of [WPE WebKit](https://wpewebkit.org), optimised for 32-bit ARM chips. It aims to be the fastest and most complete web engine these chips can run.
 
-## Trying the Latest
+WebKit 2.54 switched the JavaScript compilers off on 32-bit ARM and removed WebAssembly there. What's left is an interpreter. From 2.56 on, the 32-bit code is gone. Many devices still have such a chip, so this fork keeps them on a current WebKit, with every modern feature a small chip can carry.
 
-On macOS, [download Safari Technology Preview](https://webkit.org/downloads/) to test the latest version of WebKit. On Linux, download [Epiphany Technology Preview](https://webkitgtk.org/epiphany-tech-preview). On Windows, you'll have to build it yourself.
+This project isn't connected with Apple, Igalia or the WebKit project. Please don't report its bugs to them.
 
-## Reporting Bugs
+## State
 
-1. [Search WebKit Bugzilla](https://bugs.webkit.org/query.cgi?format=specific&product=WebKit) to see if there is an existing report for the bug you've encountered.
-2. [Create a Bugzilla account](https://bugs.webkit.org/createaccount.cgi) to report bugs (and comment on them) if you haven't done so already.
-3. File a bug in accordance with [our guidelines](https://webkit.org/bug-report-guidelines/).
+Based on WPE WebKit 2.54.6 and four later fixes. **Tested in an emulator, not on a real chip yet.**
 
-Once your bug is filed, you will receive email when it is updated at each stage in the [bug life cycle](https://webkit.org/bug-life-cycle). After the bug is considered fixed, you may be asked to download the [latest nightly](https://webkit.org/nightly) and confirm that the fix works for you.
+| | 2.54 as released | Here |
+|---|---|---|
+| JavaScript compilers (Baseline and DFG) | Off | **Work** |
+| Compiler for regular expressions | Off | **Works.** 2.52 didn't have it on 32-bit either |
+| WebAssembly, compiled | Removed | **Works**, and passes the official test suite |
+| Compiler for CSS selectors | Off | **Works** |
+| WebAssembly SIMD | No | Being designed |
+| WebAssembly JSPI | No | Being designed |
+| The whole browser engine on a real page | | Starts in the emulator. Real pages are next |
 
-## Getting the Code
+**Speed:** JavaScript needs 36 to 40 % fewer instructions than in 2.52, the last release with these compilers on. That is counted over 82 programs on an emulated Cortex-A7, not timed on a chip. See [tests and speed](arm32/docs/TESTS.md).
 
-Run the following command to clone WebKit's Git repository:
+## Which chips
 
-```
-git clone https://github.com/WebKit/WebKit.git WebKit
-```
+Any ARMv7 chip with NEON and hard float should do. So far everything was built for the Cortex-A7.
 
-You can enable [git fsmonitor](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor) to make many git commands faster (such as `git status`) with `git config core.fsmonitor true`
+| Chip | State |
+|---|---|
+| Cortex-A7 | Built for it, tested in an emulator |
+| Other ARMv7 chips with NEON, or a Cortex-A53 in 32-bit mode | Not tried. Set `CPU` |
+| Mali-400 graphics (OpenGL ES 2, WebGL 1) | Being measured |
+| Adreno 300 graphics (OpenGL ES 3) | Nobody has tried. Help is welcome |
+| Without NEON, or with soft float | Not supported |
 
-## Building WebKit
+Tuning for one chip goes into its [profile](arm32/profiles), so it can't slow down the others.
 
-### Building for Apple platforms
+## Get it
 
-Install Xcode and its command line tools if you haven't done so already:
+The full history isn't needed:
 
-1. **Install Xcode**
-2. **Install the Xcode Command Line Tools** In Terminal, run the command: `xcode-select --install`
-3. **Install the Metal toolchain** In Terminal, run the command: `xcodebuild -downloadComponent MetalToolchain`
+    git clone --depth 1 https://github.com/jabza/webkit-wpe-arm32
+    cd webkit-wpe-arm32
 
-Run the following command to build a macOS debug build with debugging symbols and assertions:
+**Only the JavaScript engine**, the quickest way to try something. This needs Ubuntu or Debian with clang 18, lld, CMake, Ninja, Ruby, `g++-arm-linux-gnueabihf` and `qemu-user`:
 
-```
-Tools/Scripts/build-webkit --debug
-```
+    arm32/test/make-sysroot.sh          # fetches ICU for ARM
+    arm32/test/build.sh                 # about 1,000 files
+    arm32/test/jsc.sh -e 'print("hello from ARM")'
+    arm32/test/no-c-loop.sh jsc arm32/test/jsc.sh    # proves that it's compiled code
 
-For performance testing, and other purposes, use `--release` instead. If you
-also need debug symbols (dSYMs), run:
+**The whole engine** builds like any WPE WebKit, for example with Buildroot or Yocto, with this source in place of the official one. Add these options:
 
-```
-Tools/Scripts/build-webkit --release DEBUG_INFORMATION_FORMAT=dwarf-with-dsym 
-```
+    cmake -G Ninja -DPORT=WPE -C arm32/profiles/arm32.cmake -C arm32/profiles/small.cmake -DCMAKE_TOOLCHAIN_FILE=yours.cmake ...
 
-#### Embedded Builds
+`arm32.cmake` switches the compilers on and stops the build if one of them stays off. Otherwise you'd only notice by it being slow. `small.cmake` is optional and leaves out what a small device rarely needs. The [profiles](arm32/profiles) say which compiler options suit which chip.
 
-To build for an embedded platform like iOS, tvOS, or watchOS, pass a platform
-argument to `build-webkit`.
+## How it's arranged
 
-For example, to build a debug build with debugging symbols and assertions for
-embedded simulators:
+| Branch | What's on it |
+|---|---|
+| `upstream` | WebKit's own source, unchanged, one commit for each state we took over |
+| `main` | `upstream` and our changes, each an ordinary commit |
 
-```
-Tools/Scripts/build-webkit --debug --<platform>-simulator
-```
+Our own files are in [`arm32`](arm32). Everything else is WebKit's source, with our changes in it. WebKit's own page tests, benchmarks and the parts only Apple needs are left out, which saves about 400,000 files. `arm32/fetch.sh` brings any of them back.
 
-or embedded devices:
-```
-Tools/Scripts/build-webkit --debug --<platform>-device
-```
+- [What we changed](arm32/docs/CHANGES.md)
+- [Tests and speed](arm32/docs/TESTS.md)
+- [What broke 32-bit in March 2026](arm32/docs/BREAKAGE.md)
+- [WebKit's own read-me](ReadMe-WebKit.md)
 
-where `platform` is `ios`, `tvos` or `watchos`.
+## Working together
 
-#### Using Xcode
+Every device with a 32-bit ARM chip is welcome. Its first user is [OX62](https://github.com/jabza/OX62), a system for a small radio. [CONTRIBUTING.md](CONTRIBUTING.md) has the few rules.
 
-You can open `WebKit.xcworkspace` to build and debug WebKit within Xcode.
-Select the "Everything up to WebKit + Tools" scheme to build the entire
-project.
+| Being worked on | Free to take |
+|---|---|
+| WebAssembly SIMD and JSPI | A profile for Adreno 300 |
+| Real pages: speed, memory, smoothness | Cortex-A53 in 32-bit mode |
+| Mali-400 | Chips with less than 512 MB |
+| | Anything you can test on a real chip |
 
-If you don't use a custom build location in Xcode preferences, you have to
-update the workspace settings to use `WebKitBuild` directory.  In menu bar,
-choose File > Workspace Settings, then click the Advanced button, select
-"Custom", "Relative to Workspace", and enter `WebKitBuild` for both Products
-and Intermediates.
+## Licence
 
-### Building the GTK Port
-
-For production builds:
-
-```
-cmake -DPORT=GTK -DCMAKE_BUILD_TYPE=RelWithDebInfo -GNinja
-ninja
-sudo ninja install
-```
-
-For development builds:
-
-```
-Tools/gtk/install-dependencies
-Tools/Scripts/update-webkitgtk-libs
-Tools/Scripts/build-webkit --gtk --debug
-```
-
-For more information on building WebKitGTK, see the [wiki page](https://trac.webkit.org/wiki/BuildingGtk).
-
-### Building the WPE Port
-
-For production builds:
-
-```
-cmake -DPORT=WPE -DCMAKE_BUILD_TYPE=RelWithDebInfo -GNinja
-ninja
-sudo ninja install
-```
-
-For development builds:
-
-```
-Tools/wpe/install-dependencies
-Tools/Scripts/update-webkitwpe-libs
-Tools/Scripts/build-webkit --wpe --debug
-```
-
-### Building Windows Port
-
-For building WebKit on Windows, see the [WebKit on Windows page](https://docs.webkit.org/Ports/WindowsPort.html).
-
-## Running WebKit
-
-### With Safari and Other macOS Applications
-
-Run the following command to launch Safari with your local build of WebKit:
-
-```
-Tools/Scripts/run-safari --debug
-```
-
-The `run-safari` script sets the `DYLD_FRAMEWORK_PATH` environment variable to point to your build products, and then launches `/Applications/Safari.app`. `DYLD_FRAMEWORK_PATH` tells the system loader to prefer your build products over the frameworks installed in `/System/Library/Frameworks`.
-
-To run other applications with your local build of WebKit, run the following command:
-
-```
-Tools/Scripts/run-webkit-app <application-path>
-```
-
-### iOS Simulator
-
-Run the following command to launch iOS simulator with your local build of WebKit:
-
-```
-run-safari --debug --ios-simulator
-```
-
-In both cases, if you have built release builds instead, use `--release` instead of `--debug`.
-
-To run other applications, for example MobileMiniBrowser, with your local build of WebKit, run the following command:
-
-``` shell
-Tools/Scripts/run-webkit-app --debug --iphone-simulator <application-path>
-```
-
-#### Using Xcode
-
-Open `WebKit.xcworkspace`, select intended scheme such as MobileMiniBrowser and an iOS simulator as target, click run.
-
-### Linux Ports
-
-If you have a development build, you can use the `run-minibrowser` script, e.g.:
-
-```
-run-minibrowser --debug --wpe
-```
-
-Pass one of `--gtk`, `--jsc-only`, or `--wpe` to indicate the port to use.
-
-## Contribute
-
-Congratulations! You’re up and running. Now you can begin coding in WebKit and contribute your fixes and new features to the project. For details on submitting your code to the project, read [Contributing Code](https://webkit.org/contributing-code/).
+WebKit's own licences: BSD for most files, LGPL 2.1 or later for the rest. What's in `arm32` is MIT. [LICENSE.md](LICENSE.md) says which is which.

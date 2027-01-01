@@ -1,0 +1,51 @@
+# What we changed
+
+Every change is a commit on `main`, with its reason and its author. To see them all:
+
+    git fetch origin upstream && git log --oneline --no-merges origin/upstream..main
+
+This needs the history, so clone with `--filter=blob:none` instead of `--depth 1`. The state of WebKit under them is in [UPSTREAM](../UPSTREAM).
+
+## The engine for JavaScript and WebAssembly
+
+| What | Commits |
+|---|---|
+| The compilers are on again | "Switch the JIT on again", "Compile the DFG and the thunks on 32-bit again" |
+| WebAssembly is back, without B3, OMG and FTL, which 32-bit ARM didn't use before either | "Bring WebAssembly back", "Don't build B3" and the six about BBQ and the interpreter's entry |
+| 12 fixes by WebKit's own 32-bit developers, which so far were only in 2.52 | Those with Igalia's authors |
+| **32-bit has its property inline caches again. This is what broke in March 2026**, see [BREAKAGE.md](BREAKAGE.md) | "Give 32-bit its property inline caches back", "The 32-bit DFG uses repatching inline caches" |
+| `NEVER_C_LOOP=ON` stops a build without compilers | "A build can insist on compiled JavaScript and WebAssembly" |
+| `for (… of map)` and `for (… of set)` no longer end the process | "The 32-bit DFG knows MapStorage" |
+| `Map.prototype.forEach` no longer hands out the first entry twice | "A value profile starts empty, not with 0.0" |
+| WebAssembly's 64-bit integers are right when registers run short: `mul`, `div`, `rem`, `and`, `or`, `xor`, shifts, rotates, `select`. 2.52 has most of these mistakes too | The commits about BBQ and i64 |
+| `array.length = n` uses the inline cache | "array.length = n through the inline cache on 32-bit too" |
+| Regular expressions are compiled. 2.52 didn't do that on 32-bit | "Regular expressions are compiled on 32-bit too" |
+| `/\u212a/i` no longer finds a `k`. This one is wrong on 64-bit as well | "Yarr's interpreter: a letter without twins matches only itself" |
+| 52 million instructions less at every start | "Make the list of all time zones when it's first needed" |
+
+## The browser around it
+
+| What | From |
+|---|---|
+| CSS selectors are compiled on 32-bit ARM too | robin-webos, and us |
+| Scrolling by script doesn't lay out every sticky box | WebKit's pull request 82406 |
+| Memory isn't tidied up at every look, and a page isn't ended because of one short peak | robin-webos |
+| No download buffer for video when the disk cache for media is off | robin-webos |
+| WebCodecs no longer crashes on 32-bit | robin-webos |
+| OpenGL starts only when the settings want it | Us |
+| The accessibility bus can be left out (`USE_ATSPI=OFF`) | Us |
+| A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | Us |
+| Recordings of a microphone aren't empty and have the right length | Us |
+
+## Please look here first
+
+We'd like a second pair of eyes on these:
+
+1. **"Give 32-bit its property inline caches back" and "The 32-bit DFG uses repatching inline caches".** They keep the "data IC without handlers" way for `USE(JSVALUE32_64)`, as 2.52 had it. 64-bit uses handlers, which don't exist for 32-bit: in `InlineCacheCompiler.cpp` all of them, and `compileHandler`, are empty outside `CPU(ADDRESS64)`.
+2. **"Bring the 32-bit BBQ up to the head".** It's the largest change that isn't a revert.
+3. **`InPlaceInterpreter32_64.asm` is left out**, because 32-bit never interprets WebAssembly here. Does anything else rely on it?
+4. **What nobody tried.** The engine changed a lot between March and December without anyone running it on 32-bit. The tests found some of it. What did they miss?
+
+## Thanks
+
+[robin-webos](https://github.com/mihai2mn/robin-webos) brings JavaScript's compilers back on WPE WebKit 2.54.3 for a television, and tested that on the real thing. What we took over keeps its authors' names. Some of it began in [webos-browser-lab](https://github.com/ViieeS/webos-browser-lab).
