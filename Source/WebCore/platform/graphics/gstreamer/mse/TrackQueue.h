@@ -50,7 +50,7 @@ public:
 
     // For producer thread (main-thread):
     void enqueueObject(GRefPtr<GstMiniObject>&&);
-    bool isFull() const { return durationEnqueued() >= s_durationEnqueuedHighWaterLevel; }
+    bool isFull() const { return durationEnqueued() >= levelFactor() * s_durationEnqueuedHighWaterLevel; }
     void notifyWhenLowLevel(LowLevelHandler&&);
     void clear();
     void flush();
@@ -75,6 +75,8 @@ private:
 
     static const GstClockTime s_durationEnqueuedHighWaterLevel = 200 * GST_MSECOND;
     static const GstClockTime s_durationEnqueuedLowWaterLevel = 100 * GST_MSECOND;
+    // How many times as much to keep: 1, unless WPE_MSE_QUEUE_SECONDS asks for more.
+    static unsigned levelFactor();
 
     GstClockTime durationEnqueued() const;
     void checkLowLevel();

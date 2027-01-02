@@ -208,7 +208,7 @@ void webkit_memory_pressure_settings_set_strict_threshold(WebKitMemoryPressureSe
     g_return_if_fail(settings);
     g_return_if_fail(value > 0 && value < 1);
     g_return_if_fail(value > settings->configuration.conservativeThresholdFraction);
-    g_return_if_fail(!settings->configuration.killThresholdFraction || value < settings->configuration.killThresholdFraction);
+    g_return_if_fail(!settings->configuration.killThresholdFraction.value_or(0) || value < settings->configuration.killThresholdFraction);
 
     settings->configuration.strictThresholdFraction = value;
 }
@@ -251,7 +251,7 @@ void webkit_memory_pressure_settings_set_kill_threshold(WebKitMemoryPressureSett
     g_return_if_fail(value >= 0);
     g_return_if_fail(!value || value > settings->configuration.strictThresholdFraction);
 
-    settings->configuration.killThresholdFraction = value ? std::make_optional(value) : std::nullopt;
+    settings->configuration.killThresholdFraction = value;
 }
 
 /**

@@ -3788,6 +3788,20 @@ void MediaPlayerPrivateGStreamer::configureVideoDecoder(GstElement* decoder)
         // platform. This also helps with processing metrics gathering. When using the default value
         // the decoder introduces artificial processing latency reflecting the maximum number of threads.
         g_object_set(decoder, "max-threads", 2, nullptr);
+
+        // FIXME: After a seek gst-libav discards frames that are marked as decode-only while its
+        // other thread still decodes them, and then fails (seen in 1.28.10, with B-frames). Without
+        // the mark it drops them as well, because they are before the start of the segment.
+        GRefPtr decoderSinkPad = adoptGRef(gst_element_get_static_pad(decoder, "sink"));
+        gst_pad_add_probe(decoderSinkPad.get(), GST_PAD_PROBE_TYPE_BUFFER, [](GstPad*, GstPadProbeInfo* info, gpointer) -> GstPadProbeReturn {
+            auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+            if (GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DECODE_ONLY)) {
+                buffer = gst_buffer_make_writable(buffer);
+                GST_BUFFER_FLAG_UNSET(buffer, GST_BUFFER_FLAG_DECODE_ONLY);
+                GST_PAD_PROBE_INFO_DATA(info) = buffer;
+            }
+            return GST_PAD_PROBE_OK;
+        }, nullptr, nullptr);
     }
 
     if (gstObjectHasProperty(decoder, "max-errors"_s))
@@ -4535,6 +4549,11 @@ void MediaPlayerPrivateGStreamer::pushNextHolePunchBuffer()
     ASSERT(isHolePunchRenderingEnabled());
 #if USE(COORDINATED_GRAPHICS)
     m_contentsBufferProxy->setDisplayBuffer(CoordinatedPlatformLayerBufferHolePunch::create(m_size, m_videoSink.get(), m_quirksManagerForTesting ? m_quirksManagerForTesting.copyRef() : protect(&GStreamerQuirksManager::singleton())));
+#endif
+#if CPU(ARM_THUMB2)
+    // Without a compositor the page paints the hole. See RenderVideo::paintReplaced.
+    if (RefPtr player = m_player.get())
+        player->repaint();
 #endif
 }
 
