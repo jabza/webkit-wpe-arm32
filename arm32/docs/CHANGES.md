@@ -44,6 +44,7 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 | What | On by itself? | From |
 |---|---|---|
 | CSS selectors are compiled, on chips that can divide: not on a Cortex-A5, A8 or A9 | Yes. `WEBKIT_DISABLE_CSS_JIT=1` in the environment turns it off | robin-webos, and us |
+| The first secure page doesn't wait for the system's certificates: the network process reads them in the background as soon as it starts | Yes | Us |
 | Scrolling by script doesn't lay out every sticky box | Yes | WebKit's pull request 82406, which nobody there had reviewed by 31 December 2026 |
 | A page whose memory is looked at every few seconds isn't tidied up at every look, nor ended because of one short peak. See below | Only if the program sets a shorter poll interval than WebKit's 30 seconds | robin-webos |
 | No download buffer for video | `WPE_SHELL_DISABLE_MEDIA_DISK_CACHE=1` in the environment | robin-webos |
@@ -61,6 +62,8 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 **Memory.** With the usual poll interval of 30 seconds everything is as in WebKit. If a program sets a shorter one (`webkit_memory_pressure_settings_set_poll_interval`), the same tidying up comes at most every 29 seconds. With 5 seconds or less, a page above its kill limit is ended at the third look in a row, or at once when it's an eighth above. The message of the first commit speaks of a browser with 512 MB and a look every second; that was the device it was made for, not this repository's default.
 
 **Memory that WebKit has freed.** WebKit's allocator (mimalloc) gives freed memory back a second later, but only when the same thread calls it again. So a thread that has finished its work keeps what it freed. `MIMALLOC_PURGE_DELAY=0` in the environment returns it at once. Measured with a large web application's start page, built by clang, 30 seconds after the start in an emulated Cortex-A7: the network process held 12 MiB instead of 33 to 49, the page's process 98 instead of 114 at its largest. The processor time was the same (34.9 and 35.2 s in the emulator). The [profile for the Snapdragon 205](../profiles/msm8905.env) sets it. Not yet measured on a phone.
+
+**Certificates.** GnuTLS takes all of the system's certificates apart (121 here) before the first secure connection, and WebKit's network process did that on its main thread while the page waited. Now another thread does it from the start. Counted in QEMU as a Cortex-A7, until a small local page is complete: the main thread ran 74 million instructions instead of 253, the whole process 263 as before. Not timed on a chip. Two things outside this repository make the work itself smaller: GnuTLS built with `--with-default-trust-store-file` instead of p11-kit's store, and glib-networking 2.80 or newer, without which that file is read again for every connection.
 
 ### Snapdragon 205
 
