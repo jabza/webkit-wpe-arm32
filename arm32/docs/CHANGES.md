@@ -52,6 +52,7 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 | A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | Us |
 | Recordings of a microphone aren't empty and have the right length | Us |
 | A film that a page feeds in pieces (Media Source, as on YouTube) keeps 5 to 10 seconds ready instead of 0.2, so it goes on while the page is busy. Checked with other limits on x86-64 only, not yet built or run on ARM | Us |
+| A film that goes past the page to the screen (hole punching) gets its hole without a GPU too, also in full screen and before it plays. So a program can lay the film behind the page, and a site's buttons and shades look right over it. Checked with the same steps patched into an x86-64 build, not yet built or run on ARM | Us |
 
 ### Snapdragon 205
 

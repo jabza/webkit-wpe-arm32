@@ -287,6 +287,14 @@ void RenderVideo::paintReplaced(PaintInfo& paintInfo, const LayoutPoint& paintOf
     if (!mediaPlayer)
         return;
 
+#if CPU(ARM_THUMB2)
+    // The film goes past the page to the screen. Without a compositor nothing else makes the hole for it.
+    if (mediaPlayer->shouldIgnoreIntrinsicSize() && !hasAcceleratedCompositing()) {
+        context.clearRect(paintRect);
+        return;
+    }
+#endif
+
     // Painting contents during fullscreen playback causes stutters on iOS when the device is rotated.
     // https://bugs.webkit.org/show_bug.cgi?id=142097
     if (videoElement->supportsAcceleratedRendering() && videoElement->isFullscreen())

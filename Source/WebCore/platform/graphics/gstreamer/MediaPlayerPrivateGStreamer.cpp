@@ -4536,6 +4536,11 @@ void MediaPlayerPrivateGStreamer::pushNextHolePunchBuffer()
 #if USE(COORDINATED_GRAPHICS)
     m_contentsBufferProxy->setDisplayBuffer(CoordinatedPlatformLayerBufferHolePunch::create(m_size, m_videoSink.get(), m_quirksManagerForTesting ? m_quirksManagerForTesting.copyRef() : protect(&GStreamerQuirksManager::singleton())));
 #endif
+#if CPU(ARM_THUMB2)
+    // Without a compositor the page paints the hole. See RenderVideo::paintReplaced.
+    if (RefPtr player = m_player.get())
+        player->repaint();
+#endif
 }
 
 bool MediaPlayerPrivateGStreamer::shouldIgnoreIntrinsicSize()
