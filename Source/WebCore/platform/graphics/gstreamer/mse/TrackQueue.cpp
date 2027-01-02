@@ -34,6 +34,9 @@
 
 #if ENABLE(MEDIA_SOURCE) && USE(GSTREAMER)
 
+#include <wtf/text/StringToIntegerConversion.h>
+#include <wtf/text/StringView.h>
+
 GST_DEBUG_CATEGORY_STATIC(webkit_mse_track_queue_debug);
 #define GST_CAT_DEFAULT webkit_mse_track_queue_debug
 
@@ -134,9 +137,20 @@ void TrackQueue::resetNotEmptyHandler()
     GST_TRACE("TrackQueue for '%" PRIu64 "': notEmptyCallback reset.", m_trackId);
 }
 
+unsigned TrackQueue::levelFactor()
+{
+    // A page like YouTube's can keep the main thread of a slow chip busy for seconds, and nobody else
+    // refills the queue. More flushes cost less than a film that stands still.
+    static const unsigned factor = [] {
+        auto seconds = parseInteger<unsigned>(StringView::fromLatin1(std::getenv("WPE_MSE_QUEUE_SECONDS"))).value_or(0);
+        return seconds ? std::min(seconds, 60u) * static_cast<unsigned>(GST_SECOND / s_durationEnqueuedHighWaterLevel) : 1;
+    }();
+    return factor;
+}
+
 void TrackQueue::checkLowLevel()
 {
-    if (!m_lowLevelCallback || durationEnqueued() > s_durationEnqueuedLowWaterLevel)
+    if (!m_lowLevelCallback || durationEnqueued() > levelFactor() * s_durationEnqueuedLowWaterLevel)
         return;
 
     LowLevelHandler lowLevelCallback;

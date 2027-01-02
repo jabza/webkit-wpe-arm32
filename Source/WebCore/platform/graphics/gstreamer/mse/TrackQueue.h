@@ -50,7 +50,7 @@ public:
 
     // For producer thread (main-thread):
     void enqueueObject(GRefPtr<GstMiniObject>&&);
-    bool isFull() const { return durationEnqueued() >= s_durationEnqueuedHighWaterLevel; }
+    bool isFull() const { return durationEnqueued() >= levelFactor() * s_durationEnqueuedHighWaterLevel; }
     void notifyWhenLowLevel(LowLevelHandler&&);
     void clear();
     void flush();
@@ -73,15 +73,10 @@ private:
     // high water level is reached, then it becomes false until the queue drains down to the low water level
     // and the cycle repeats. This way we avoid stalls and minimize context switches.
 
-#if CPU(ARM_THUMB2)
-    // Here a page like YouTube's can keep the main thread busy for seconds, and nobody else
-    // refills the queue. More flushes cost less than a film that stands still.
-    static const GstClockTime s_durationEnqueuedHighWaterLevel = 10 * GST_SECOND;
-    static const GstClockTime s_durationEnqueuedLowWaterLevel = 5 * GST_SECOND;
-#else
     static const GstClockTime s_durationEnqueuedHighWaterLevel = 200 * GST_MSECOND;
     static const GstClockTime s_durationEnqueuedLowWaterLevel = 100 * GST_MSECOND;
-#endif
+    // How many times as much to keep: 1, unless WPE_MSE_QUEUE_SECONDS asks for more.
+    static unsigned levelFactor();
 
     GstClockTime durationEnqueued() const;
     void checkLowLevel();
