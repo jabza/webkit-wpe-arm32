@@ -51,6 +51,7 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 | The accessibility bus can be left out (`USE_ATSPI=OFF`) | Us |
 | A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | Us |
 | Recordings of a microphone aren't empty and have the right length | Us |
+| A film that a page feeds in pieces (Media Source, as on YouTube) keeps 5 to 10 seconds ready instead of 0.2, so it goes on while the page is busy. Checked with other limits on x86-64 only, not yet built or run on ARM | Us |
 
 ### Snapdragon 205
 
