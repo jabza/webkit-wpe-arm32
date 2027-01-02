@@ -19,7 +19,7 @@ foreach(name ENABLE_C_LOOP USE_CAPSTONE ENABLE_WEBGL ENABLE_WEBGPU USE_GSTREAMER
     endif ()
 endforeach()
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../profiles/msm8905.env" env REGEX "^[^#]")
-if (NOT env STREQUAL "JSC_largeHeapSize=8388608;JSC_useRegExpJIT=true")
+if (NOT env STREQUAL "JSC_largeHeapSize=8388608;JSC_useRegExpJIT=true;MIMALLOC_PURGE_DELAY=0;MALLOC_ARENA_MAX=1")
     message(FATAL_ERROR "Unexpected JSC settings")
 endif ()
 message(STATUS "MSM8905 profile OK")
