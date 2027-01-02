@@ -42,6 +42,7 @@
 #include <wtf/CallbackAggregator.h>
 #include <wtf/FileSystem.h>
 #include <wtf/RAMSize.h>
+#include <wtf/Threading.h>
 #include <wtf/glib/GRefPtr.h>
 #include <wtf/glib/GUniquePtr.h>
 #include <wtf/text/CString.h>
@@ -125,6 +126,12 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
 
 void NetworkProcess::platformInitializeNetworkProcess(const NetworkProcessCreationParameters& parameters)
 {
+    // The first secure connection needs all of the system's certificates. Reading them holds
+    // up the first page on a slow processor, so begin while nothing is asked for yet.
+    Thread::create("TLS database"_s, [] {
+        auto database = adoptGRef(g_tls_backend_get_default_database(g_tls_backend_get_default()));
+    })->detach();
+
     GRefPtr<GResolver> cachedResolver = adoptGRef(webkitCachedResolverNew(adoptGRef(g_resolver_get_default())));
     g_resolver_set_default(cachedResolver.get());
 

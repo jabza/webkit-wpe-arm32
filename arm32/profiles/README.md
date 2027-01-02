@@ -17,8 +17,8 @@ file with `-DPORT=JSCOnly`. Both include the ARM compiler checks. Combine
 `MSM8905_CPU_FLAGS` with the C, C++ and assembly flags in the cross toolchain.
 The profile leaves existing cache values alone. Use a fresh build directory.
 [msm8905.env](msm8905.env) is optional. It sets an 8 MiB large-VM GC floor,
-enables the regular expression JIT and lets freed memory go back at once
-([why](../docs/CHANGES.md)). Test with `cmake -P arm32/test/msm8905.cmake`.
+enables the regular expression JIT, lets freed memory go back at once and
+prefers ChaCha20 for secure connections ([why](../docs/CHANGES.md)). Test with `cmake -P arm32/test/msm8905.cmake`.
 No claim about Adreno acceleration or memory use on hardware.
 
 ## Who builds for what
