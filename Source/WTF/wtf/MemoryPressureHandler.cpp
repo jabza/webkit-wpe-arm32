@@ -146,8 +146,12 @@ void MemoryPressureHandler::setPageCount(unsigned pageCount)
 
 std::optional<size_t> MemoryPressureHandler::thresholdForMemoryKill()
 {
-    if (m_configuration.killThresholdFraction)
+    if (m_configuration.killThresholdFraction) {
+        // Zero is what a program sets for never.
+        if (!*m_configuration.killThresholdFraction)
+            return std::nullopt;
         return m_configuration.baseThreshold * (*m_configuration.killThresholdFraction);
+    }
 
     switch (m_processState) {
     case WebsamProcessState::Inactive:

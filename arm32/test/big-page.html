@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Takes 440 MB, 20 at a time, and says so. See small-ram.c. -->
+<meta name=viewport content="width=device-width">
+<p id=text>0 MB</p>
+<script>
+const held = [];
+const timer = setInterval(() => {
+    const part = new Uint32Array(5 << 20);
+    for (let i = 0; i < part.length; i += 256) part[i] = i * 2654435761; // So that it's really there.
+    held.push(part);
+    text.textContent = held.length * 20 + ' MB';
+    if (held.length < 22) return;
+    clearInterval(timer);
+    text.textContent += ' held';
+}, 300);
+</script>
