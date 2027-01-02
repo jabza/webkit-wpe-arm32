@@ -65,6 +65,8 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 
 **Certificates.** GnuTLS takes all of the system's certificates apart (121 here) before the first secure connection, and WebKit's network process did that on its main thread while the page waited. Now another thread does it from the start. Counted in QEMU as a Cortex-A7, until a small local page is complete: the main thread ran 74 million instructions instead of 253, the whole process 263 as before. Not timed on a chip. Two things outside this repository make the work itself smaller: GnuTLS built with `--with-default-trust-store-file` instead of p11-kit's store, and glib-networking 2.80 or newer, without which that file is read again for every connection.
 
+**Ciphers.** A Cortex-A7 has no instructions for AES, so a download over AES-GCM costs several times as much as over ChaCha20, for which GnuTLS uses NEON. The [profile for the Snapdragon 205](../profiles/msm8905.env) asks for ChaCha20 first; AES stays for servers without it. Counted in QEMU, the network process runs 13% fewer instructions for Wikipedia's article on Manchester and 16% fewer for The Guardian's front page. Thirty well-known sites were asked with both orders, and none refused the new one. OpenSSL instead of GnuTLS would need less still, but The Guardian answers its connections with "Forbidden".
+
 ### Snapdragon 205
 
 The optional [MSM8905 profile](../profiles/README.md#snapdragon-205) combines
