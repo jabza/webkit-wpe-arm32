@@ -50,6 +50,7 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 | No download buffer for video | `WPE_SHELL_DISABLE_MEDIA_DISK_CACHE=1` in the environment | robin-webos |
 | WebCodecs no longer crashes on 32-bit | Yes | robin-webos |
 | OpenGL starts only when the settings want it | Yes | Us |
+| A build can use what was counted on real pages: up to 10% fewer instructions for a page, and a quarter less of WebKit in memory. See [BROWSING.md](BROWSING.md) | `-C arm32/profiles/browsing.cmake` and clang 20 | Us |
 | The accessibility bus can be left out | `-DUSE_ATSPI=OFF` when building. `small.cmake` sets it | Us |
 | A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | `process-swap-on-cross-site-navigation-enabled` set to `FALSE` when it makes its `WebKitWebContext` | Us |
 | Recordings of a microphone aren't empty and have the right length | Yes | Us |

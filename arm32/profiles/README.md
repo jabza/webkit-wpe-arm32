@@ -7,6 +7,7 @@ One engine for all chips. What differs between them is here.
 | [arm32.cmake](arm32.cmake) | Everybody: the compilers are on, and stay on |
 | [small.cmake](small.cmake) | Devices with little memory. Optional |
 | [msm8905.cmake](msm8905.cmake) | Snapdragon 205, 512 MiB. Experimental, no chip test yet |
+| [browsing.cmake](browsing.cmake) | A browser built by clang 20: what real pages use runs quicker and takes less memory. Optional, see [BROWSING.md](../docs/BROWSING.md) |
 | [buildroot-clang.cmake](buildroot-clang.cmake) | Whoever has Buildroot's SDK and wants clang: a toolchain file for `-DCMAKE_TOOLCHAIN_FILE`, not for `-C` |
 
 ## Snapdragon 205
@@ -28,7 +29,7 @@ Each project builds its own copy of the one engine, and writes its line here.
 | Project | Chip | Kernel | C library | Graphics driver |
 |---|---|---|---|---|
 | OX62 | Cortex-A7, Mali-400 | Linux 6.18 | glibc | Mesa's Lima |
-| OpenFlip | Snapdragon 205 (MSM8905), Cortex-A7, Adreno 304 | Linux 6.18.71 | glibc | Software rendering with shared memory by default. Mesa 26.2.8 Freedreno (FD304) drew all pictures of our own GPU test right on the phone. The browser on it is untested there. |
+| OpenFlip | Snapdragon 205 (MSM8905), Cortex-A7, Adreno 304 | Linux 6.18.71 | glibc | The browser draws with Mesa 26.2.8 Freedreno (FD304) on the phone, if the chip passes a test at the start, else in software. Programs of more than 64 units need [our patch](https://github.com/jabza/openflip/tree/main/board/nokia-beatles/wpe-patches/mesa3d) |
 
 ## Processors
 
@@ -53,7 +54,7 @@ Put these into your toolchain file or `CMAKE_C_FLAGS`, `CMAKE_CXX_FLAGS` and `CM
 | Chip | What it has | State |
 |---|---|---|
 | Mali-400, 450 (Mesa's Lima) | OpenGL ES 2, so WebGL 1 | Not tried on the chip. Runs with Mesa's software driver limited to ES 2 |
-| Adreno 300 (Mesa's Freedreno) | OpenGL ES 3 | Not tried |
+| Adreno 300 (Mesa's Freedreno) | OpenGL ES 3 | An Adreno 304 draws WPE's pages on a Nokia 2720 Flip. Others not tried |
 
 ## Adding one
 

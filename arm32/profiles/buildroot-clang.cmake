@@ -24,8 +24,8 @@ foreach (tool AR RANLIB STRIP OBJCOPY NM)
     set(CMAKE_${tool} "${BUILDROOT_SDK}/host/bin/arm-linux-${name}" CACHE FILEPATH "")
 endforeach ()
 # Equal functions once, and short relocations: less to read and to keep in memory.
-# glibc reads these relocations since 2.36.
+# glibc reads these relocations since 2.36. With a profile (browsing.cmake) the busy code stays together.
 foreach (kind EXE SHARED MODULE)
-    set(CMAKE_${kind}_LINKER_FLAGS "-fuse-ld=lld -Wl,--icf=safe -Wl,-z,pack-relative-relocs" CACHE STRING "")
+    set(CMAKE_${kind}_LINKER_FLAGS "-fuse-ld=lld -Wl,--icf=safe -Wl,-z,pack-relative-relocs -Wl,-z,keep-text-section-prefix" CACHE STRING "")
 endforeach ()
 include("${BUILDROOT_SDK}/host/share/buildroot/toolchainfile.cmake")
