@@ -34,6 +34,7 @@
 #include <JavaScriptCore/NativeCallee.h>
 #include <JavaScriptCore/PCToCodeOriginMap.h>
 #include <JavaScriptCore/RegisterAtOffsetList.h>
+#include <JavaScriptCore/SIMDInfo.h>
 #include <JavaScriptCore/StackAlignment.h>
 #include <JavaScriptCore/WasmCompilationMode.h>
 #include <JavaScriptCore/WasmFormat.h>
@@ -46,6 +47,7 @@
 #include <wtf/EmbeddedFixedVector.h>
 #include <wtf/FixedVector.h>
 #include <wtf/RefCountedFixedVector.h>
+#include <wtf/SegmentedVector.h>
 #include <wtf/TZoneMalloc.h>
 #include <wtf/ThreadSafeRefCounted.h>
 
@@ -438,6 +440,23 @@ public:
         return m_switchJumpTables.last().ptr();
     }
 
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    // For code to load from. The constants stay where they are as long as the code does.
+    const v128_t* addVectorConstant(v128_t value)
+    {
+        // Bound lookup work for functions with many different shuffle masks.
+        size_t end = m_vectorConstants.size();
+        size_t begin = end > 16 ? end - 16 : 0;
+        for (size_t i = end; i > begin; --i) {
+            auto& constant = m_vectorConstants[i - 1];
+            if (bitEquals(constant, value))
+                return &constant;
+        }
+        m_vectorConstants.append(value);
+        return &m_vectorConstants.last();
+    }
+#endif
+
     void setStackCheckSize(unsigned stackCheckSize)
     {
         ASSERT(m_stackCheckSize == stackCheckUnset);
@@ -466,6 +485,9 @@ private:
     unsigned m_stackCheckSize { 0 };
     bool m_didStartCompilingOSREntryCallee { false };
     Vector<UniqueRef<EmbeddedFixedVector<CodeLocationLabel<JSSwitchPtrTag>>>> m_switchJumpTables;
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    SegmentedVector<v128_t, 4> m_vectorConstants;
+#endif
 };
 #endif
 

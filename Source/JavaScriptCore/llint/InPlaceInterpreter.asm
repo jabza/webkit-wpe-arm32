@@ -535,6 +535,9 @@ if WEBASSEMBLY_BBQJIT
 if not ARMv7
     ipintReloadMemory(t2)
     push memoryBase, boundsCheckingSize
+elsif WEBASSEMBLY_SIMD
+    # BBQ passes v128s in these. See MacroAssemblerARMv7::vectorRegister.
+    emit "vpush {d16-d31}"
 end
 
     move cfr, a1
@@ -543,6 +546,8 @@ end
 
 if not ARMv7
     pop boundsCheckingSize, memoryBase
+elsif WEBASSEMBLY_SIMD
+    emit "vpop {d16-d31}"
 end
 
     restoreWasmArgumentRegisters()
@@ -1703,10 +1708,53 @@ defineWasmBuiltinTrampoline(jsstring, compare, a2)
 # ensuring $sp ends up properly aligned.
 #
 macro alloca(byteSize, temp)
+if ARMv7
+    move sp, temp
+    subp byteSize, temp
+    clrbp temp, StackAlignmentMask, temp
+    move temp, sp
+else
     move byteSize, temp
     addp StackAlignmentMask, temp
     andp ~StackAlignmentMask, temp
     subp temp, sp
+end
+end
+
+# The sentinel is a VM entry frame, so it has everything doVMEntry puts into one. On ARMv7 these are the registers C++ expects
+# back and the JIT doesn't keep: _llint_handle_uncaught_exception takes them out of whatever VM::topEntryFrame is.
+macro createSentinelFrame(context, temp1, temp2)
+    functionPrologue()
+if ARMv7
+    pushCalleeSaves()
+    vmEntryRecord(cfr, temp1)
+    move temp1, sp
+else
+    vmEntryRecord(cfr, sp)
+end
+    populateSentinelVMEntryRecord(context, temp1, temp2)
+if ARMv7
+    subp StackAlignment - CallerFrameAndPCSize, sp # the slice has to start at a multiple of 16
+end
+end
+
+macro returnFromSentinelFrame(temp)
+if ARMv7
+    subp cfr, CalleeRegisterSaveSize, temp
+    move temp, sp
+    popCalleeSaves()
+else
+    move cfr, sp
+end
+    functionEpilogue()
+    ret
+end
+
+# The value a host function returns is a pair here. Nobody uses it; it has to be a value all the same.
+macro loadUndefinedTagOnARMv7()
+if ARMv7
+    move UndefinedTag, r1
+end
 end
 
 macro storeAllArgumentRegisters(base)
@@ -1768,16 +1816,19 @@ end
 # Copy into the VM the values saved in VM entry record and set stack overflow flag in the context.
 # a0 must point to PinballHandlerContext; cfr must point to the sentinel frame.
 macro restoreSentinelVMEntryRecordAndReturnWithStackOverflow()
+if ARMv7
+    vmEntryRecord(cfr, ws0)
+    move ws0, sp
+else
     vmEntryRecord(cfr, sp)
+end
     loadp VMEntryRecord::m_vm[sp], ws0
     loadp VMEntryRecord::m_prevTopCallFrame[sp], ws1
     storep ws1, VM::topCallFrame[ws0]
     loadp VMEntryRecord::m_prevTopEntryFrame[sp], ws1
     storep ws1, VM::topEntryFrame[ws0]
     storep 1, PinballHandlerContext::stackOverflowDetected[a0]
-    move cfr, sp
-    functionEpilogue()
-    ret
+    returnFromSentinelFrame(ws0)
 end
 
 # Allocate space for the slice to implant and prepare the implant call args.
@@ -1786,12 +1837,18 @@ end
 #
 macro prepareImplantationCall(temp, stackOverflowLabel)
     loadp PinballHandlerContext::sliceByteSize[a0], temp
+if ARMv7
+    subp sp, temp, a1 # a1 = implantation base
+    bpbeq a1, JSWebAssemblyInstance::m_stackMirror + StackManager::Mirror::m_softStackLimit[wasmInstance], stackOverflowLabel
+    move a1, sp
+else
     subp temp, sp # sliceByteSize is always stack-aligned by construction
     bpa sp, JSWebAssemblyInstance::m_stackMirror + StackManager::Mirror::m_softStackLimit[wasmInstance], .stackOK
     addp temp, sp
     jmp stackOverflowLabel
 .stackOK:
     move sp, a1 # a1 = implantation base
+end
     move cfr, a2 # a2 = returnFP (the sentinel frame)
 end
 
@@ -1805,26 +1862,7 @@ macro createArtificialFrame()
 end
 
 if ARMv7
-# JSPI isn't implemented here and Options::useJSPI() is always false.
-
-macro unimplementedJSPIFunction(name)
-    global _%name%
-    _%name%:
-    break
-end
-
-unimplementedJSPIFunction(relocateJITReturnPC)
-unimplementedJSPIFunction(relocate_jit_return_pc_return_location)
-unimplementedJSPIFunction(relocate_jit_return_pc_trampoline)
-unimplementedJSPIFunction(getSentinelFrameReturnPC)
-unimplementedJSPIFunction(get_sentinel_frame_return_pc_return_location)
-unimplementedJSPIFunction(get_sentinel_frame_return_pc_trampoline)
-unimplementedJSPIFunction(enterWebAssemblySuspendingFunction)
-unimplementedJSPIFunction(pinballHandlerFulfillFunction)
-unimplementedJSPIFunction(exit_implanted_slice)
-unimplementedJSPIFunction(pinballHandlerRejectFunction)
-
-# There are no calls out of IPInt either, but the unwinder and the return address checks name them.
+# There are no calls out of IPInt here, but the unwinder and the return address checks name them.
 _wasm_trampoline_wasm_ipint_call:
 _wasm_trampoline_wasm_ipint_call_wide16:
 _wasm_trampoline_wasm_ipint_call_wide32:
@@ -1837,7 +1875,7 @@ _wasm_ipint_call_return_location_wide16:
 _wasm_ipint_call_return_location_wide32:
     break
 
-else
+end
 
 # void* relocateJITReturnPC(const void* codePtr, const void* oldSignatureSP, const void* newSignatureSP)
 global _relocateJITReturnPC
@@ -1871,6 +1909,11 @@ if ARM64E
     pcrtoaddr _exit_implanted_slice, ws0
     tagCodePtr ws0, a0
     move ws0, r0
+elsif ARMv7
+    # leap needs a register besides r0, and takes one that C++ expects back.
+    pushCalleeSaves()
+    leap _exit_implanted_slice, r0
+    popCalleeSaves()
 else
     pcrtoaddr _exit_implanted_slice, r0
 end
@@ -1894,6 +1937,13 @@ _enterWebAssemblySuspendingFunction:
     # Allocate the buffer to capture callee saves passed to runWebAssemblySuspendingFunction as originalCalleeSaves
     alloca(MachineRegisterSize * constexpr NUMBER_OF_CALLEE_SAVES_REGISTERS, ws0)
     copyCalleeSavesToBuffer(sp)
+if ARMv7
+    # The buffer has room for all 18 registers C++ keeps, the JIT only keeps 14 of them: the collector reads the whole.
+    storep 0, 14 * MachineRegisterSize[sp]
+    storep 0, 15 * MachineRegisterSize[sp]
+    storep 0, 16 * MachineRegisterSize[sp]
+    storep 0, 17 * MachineRegisterSize[sp]
+end
     move sp, a2
 
     # While we have the globalObject pointer in a0, fetch and store the address of the callee saves buffer
@@ -1916,6 +1966,7 @@ _enterWebAssemblySuspendingFunction:
     restoreCalleeSavesFromBuffer(ws1)
     move r0, sp
     move 0, r0
+    loadUndefinedTagOnARMv7()
     functionEpilogue()
 if ARM64E
     leap _g_config, ws0
@@ -1968,6 +2019,9 @@ _pinballHandlerFulfillFunction:
     leap PinballHandlerContext::handlerCalleeSaves[sp], ws0
     restoreCalleeSavesFromBuffer(ws0)
     loadp PinballHandlerContext::arguments[sp], r0
+if ARMv7
+    loadp PinballHandlerContext::arguments + MachineRegisterSize[sp], r1
+end
     move cfr, sp
     functionEpilogue()
     ret
@@ -1978,6 +2032,7 @@ _pinballHandlerFulfillFunction:
     leap PinballHandlerContext::handlerCalleeSaves[sp], ws0
     restoreCalleeSavesFromBuffer(ws0)
     move 0, r0
+    loadUndefinedTagOnARMv7()
     move cfr, sp
     functionEpilogue()
     ret
@@ -2014,9 +2069,7 @@ _pinballHandlerFulfillFunction:
 .jspi_execute_evacuated_slice:
     # Construct the sentinel and make it a VM entry frame.
     # The sentinel must be right below the PinballHandlerContext allocated by the caller.
-    functionPrologue()
-    vmEntryRecord(cfr, sp)
-    populateSentinelVMEntryRecord(a0, ws0, ws1)
+    createSentinelFrame(a0, ws0, ws1)
 
     prepareImplantationCall(ws0, .jspi_execute_evacuated_slice_stack_overflow) # moves sp further down to allocate space for implanted frames, loads a1-a2
     # IMPORTANT: Preserve a0-a2 from here on until the _pinballHandlerImplantSlice call!
@@ -2066,15 +2119,18 @@ if X86_64
 end
     storeAllArgumentRegisters(ws1)
 
+if ARMv7
+    vmEntryRecord(cfr, ws1)
+    move ws1, sp
+else
     vmEntryRecord(cfr, sp)
+end
     loadp VMEntryRecord::m_vm[sp], t0
     loadp VMEntryRecord::m_prevTopCallFrame[sp], t1
     storep t1, VM::topCallFrame[t0]
     loadp VMEntryRecord::m_prevTopEntryFrame[sp], t1
     storep t1, VM::topEntryFrame[t0]
-    move cfr, sp
-    functionEpilogue()
-    ret
+    returnFromSentinelFrame(t1)
 
 # EncodedJSValue pinballHandlerRejectFunction(JGlobalObject* globalObject, CallFrame* callFrame)
 #
@@ -2107,6 +2163,7 @@ _pinballHandlerRejectFunction:
     leap PinballHandlerContext::handlerCalleeSaves[sp], ws1
     restoreCalleeSavesFromBuffer(ws1)
     move 0, r0
+    loadUndefinedTagOnARMv7()
     move cfr, sp
     functionEpilogue()
     ret
@@ -2117,6 +2174,7 @@ _pinballHandlerRejectFunction:
     leap PinballHandlerContext::handlerCalleeSaves[sp], ws1
     restoreCalleeSavesFromBuffer(ws1)
     move 0, r0
+    loadUndefinedTagOnARMv7()
     move cfr, sp
     functionEpilogue()
     ret
@@ -2133,20 +2191,26 @@ _pinballHandlerRejectFunction:
 #   the exception was thrown from somewhere in our pretend throwing frame.
 #
 .jspi_unwind_current_slice:
-    functionPrologue()
-    vmEntryRecord(cfr, sp)
-    populateSentinelVMEntryRecord(a0, ws0, ws1)
+    createSentinelFrame(a0, ws0, ws1)
 
     prepareImplantationCall(ws0, .jspi_unwind_current_slice_stack_overflow) # moves sp further down to allocate space for implanted frames, loads a1-a2
     checkStackPointerAlignment(ws0, 0xbad0fff3)
 
     # Set up a pretend throwing frame with a zombie callee and a null codeblock.
-    subp 4 * MachineRegisterSize, sp
+    subp 4 * SlotSize, sp
     createArtificialFrame()
     loadp PinballHandlerContext::zombieFrameCallee[a0], ws0
     storep 0, CodeBlock[cfr]
+if ARMv7
+    storei CellTag, Callee + TagOffset[cfr]
+    storep ws0, Callee + PayloadOffset[cfr]
+    storei 0, ArgumentCountIncludingThis + TagOffset[cfr] # the call site's number
+    storei 0, ArgumentCountIncludingThis + PayloadOffset[cfr]
+    storei UndefinedTag, ThisArgumentOffset + TagOffset[cfr]
+else
     storep ws0, Callee[cfr]
     storep 0, ArgumentCountIncludingThis[cfr]
+end
     storep a0, ThisArgumentOffset[cfr] # context, stored temporarily to preserve it across the function call
     move cfr, a3
     call _pinballHandlerImplantSlice #(context, base, sentinelFP, returnFrame)
@@ -2165,7 +2229,6 @@ _pinballHandlerRejectFunction:
 .jspi_unwind_current_slice_stack_overflow:
     restoreSentinelVMEntryRecordAndReturnWithStackOverflow()
 
-end # not ARMv7
 
 
 # Restore frame return stub: only used when JIT cage is disabled.

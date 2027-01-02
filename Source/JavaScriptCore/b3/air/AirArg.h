@@ -1955,11 +1955,39 @@ IGNORE_RETURN_TYPE_WARNINGS_END
 namespace JSC { namespace B3 { namespace Air {
 
 // The WebAssembly parser hands the relation of a SIMD comparison on as an Air::Arg. Platforms
-// without B3 have no SIMD tier that would read it, so an empty argument is all they need.
+// without B3 need nothing else of it.
 class Arg {
 public:
-    static Arg relCond(MacroAssembler::RelationalCondition) { return { }; }
-    static Arg doubleCond(MacroAssembler::DoubleCondition) { return { }; }
+    Arg() = default;
+
+    static Arg relCond(MacroAssembler::RelationalCondition condition) { return { RelCond, condition }; }
+    static Arg doubleCond(MacroAssembler::DoubleCondition condition) { return { DoubleCond, condition }; }
+
+    explicit operator bool() const { return m_kind != Invalid; }
+
+    MacroAssembler::RelationalCondition asRelationalCondition() const
+    {
+        ASSERT(m_kind == RelCond);
+        return static_cast<MacroAssembler::RelationalCondition>(m_condition);
+    }
+
+    MacroAssembler::DoubleCondition asDoubleCondition() const
+    {
+        ASSERT(m_kind == DoubleCond);
+        return static_cast<MacroAssembler::DoubleCondition>(m_condition);
+    }
+
+private:
+    enum Kind : uint8_t { Invalid, RelCond, DoubleCond };
+
+    Arg(Kind kind, int condition)
+        : m_kind(kind)
+        , m_condition(condition)
+    {
+    }
+
+    Kind m_kind { Invalid };
+    int m_condition { 0 };
 };
 
 } } } // namespace JSC::B3::Air

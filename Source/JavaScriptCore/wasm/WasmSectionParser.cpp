@@ -789,7 +789,7 @@ auto SectionParser::parseInitExpr(uint8_t& opcode, bool& isExtendedConstantExpre
         break;
     }
 
-#if ENABLE(B3_JIT)
+#if ENABLE(WEBASSEMBLY_SIMD)
     case ExtSIMD: {
         WASM_PARSER_FAIL_IF(!Options::useWasmSIMD(), "SIMD must be enabled"_s);
         uint8_t simdOpcode;

@@ -1886,7 +1886,13 @@ public:
     {
         if (src == dest)
             return;
+#if CPU(ARM_NEON)
+        // Read both halves before writing either. The vector scratch pair is d14 and d15.
+        loadVector(src, vectorScratchRegister);
+        storeVector(vectorScratchRegister, dest);
+#else
         UNREACHABLE_FOR_PLATFORM();
+#endif
     }
 
     void transferFloat(BaseIndex src, BaseIndex dest)
@@ -1906,7 +1912,13 @@ public:
     {
         if (src == dest)
             return;
+#if CPU(ARM_NEON)
+        // Read both halves before writing either. The vector scratch pair is d14 and d15.
+        loadVector(src, vectorScratchRegister);
+        storeVector(vectorScratchRegister, dest);
+#else
         UNREACHABLE_FOR_PLATFORM();
+#endif
     }
 
     void storeCond8(RegisterID src, Address addr, RegisterID result)
@@ -2439,12 +2451,294 @@ public:
         m_assembler.vcvtsd(ARMRegisters::asSingle(dst), src);
     }
 
-    /* Wide SIMD operations
+    /* Vectors of 128 bits
      *
-     * These _are_ available, as an extension to armv7, but are currently
-     * unimplemented. These stubs are provided instead (since they are
-     * referenced directly by the JIT; these are not available via Air)
+     * Callers name a vector by a d register, as they do a number. The vector called d<n> lives in q<8 + n>, which is d<16 + 2n>
+     * and d<17 + 2n>. Nothing else uses d16 to d31, so a vector and a number never share a register, and all code that only hands
+     * register names around (the allocator, the calling convention, shuffles) needs to know nothing about q registers being pairs.
+     * d14 as a vector is q7, that is d14 and fpTempRegister together: the scratch register that the functions below ask for.
+     *
+     * Without NEON there are no vectors, and nothing that reaches these functions is ever compiled.
      */
+#if CPU(ARM_NEON)
+    typedef ARMRegisters::FPQuadRegisterID FPQuadRegisterID;
+
+    static constexpr FPRegisterID vectorScratchRegister = ARMRegisters::d14;
+
+    static FPQuadRegisterID vectorRegister(FPRegisterID name)
+    {
+        ASSERT(name <= ARMRegisters::d7 || name == vectorScratchRegister);
+        return static_cast<FPQuadRegisterID>(name == vectorScratchRegister ? static_cast<unsigned>(ARMRegisters::q7) : ARMRegisters::q8 + static_cast<unsigned>(name));
+    }
+
+    static FPRegisterID vectorLowHalf(FPRegisterID name) { return static_cast<FPRegisterID>(vectorRegister(name) * 2); }
+    static FPRegisterID vectorHighHalf(FPRegisterID name) { return static_cast<FPRegisterID>(vectorRegister(name) * 2 + 1); }
+
+    // For memory that is aligned to 4 bytes: stack frames, cells and the like.
+    void loadVector(Address address, FPRegisterID dest)
+    {
+        if (address.offset && canAddressVectorHalves(address)) {
+            m_assembler.vldr(vectorLowHalf(dest), address.base, address.offset);
+            m_assembler.vldr(vectorHighHalf(dest), address.base, address.offset + 8);
+            return;
+        }
+        loadVectorUnaligned(address, dest);
+    }
+
+    void storeVector(FPRegisterID src, Address address)
+    {
+        if (address.offset && canAddressVectorHalves(address)) {
+            m_assembler.vstr(vectorLowHalf(src), address.base, address.offset);
+            m_assembler.vstr(vectorHighHalf(src), address.base, address.offset + 8);
+            return;
+        }
+        storeVectorUnaligned(src, address);
+    }
+
+    void loadVectorUnaligned(Address address, FPRegisterID dest) { m_assembler.vld1(vectorRegister(dest), withoutOffset(address)); }
+    void storeVectorUnaligned(FPRegisterID src, Address address) { m_assembler.vst1(vectorRegister(src), withoutOffset(address)); }
+
+    void loadVector(BaseIndex address, FPRegisterID dest) { m_assembler.vld1(vectorRegister(dest), withoutOffset(address)); }
+    void storeVector(FPRegisterID src, BaseIndex address) { m_assembler.vst1(vectorRegister(src), withoutOffset(address)); }
+
+    void loadVector(TrustedImmPtr address, FPRegisterID dest)
+    {
+        move(address, addressTempRegister);
+        m_assembler.vld1(vectorRegister(dest), addressTempRegister);
+    }
+
+    void storeVector(FPRegisterID src, TrustedImmPtr address)
+    {
+        move(address, addressTempRegister);
+        m_assembler.vst1(vectorRegister(src), addressTempRegister);
+    }
+
+    void moveVector(FPRegisterID src, FPRegisterID dest)
+    {
+        if (src != dest)
+            m_assembler.vmov(vectorRegister(dest), vectorRegister(src));
+    }
+
+    void moveZeroToVector(FPRegisterID dest) { m_assembler.vmov_i32Zero(vectorRegister(dest)); }
+
+    // False, and nothing emitted, if that takes more than it costs to load the constant from memory.
+    bool tryMove128ToVector(v128_t, FPRegisterID dest);
+
+    void vectorLoad8Splat(Address address, FPRegisterID dest) { m_assembler.vld1_allElements(SIMDLane::i8x16, vectorRegister(dest), withoutOffset(address)); }
+    void vectorLoad16Splat(Address address, FPRegisterID dest) { m_assembler.vld1_allElements(SIMDLane::i16x8, vectorRegister(dest), withoutOffset(address)); }
+    void vectorLoad32Splat(Address address, FPRegisterID dest) { m_assembler.vld1_allElements(SIMDLane::i32x4, vectorRegister(dest), withoutOffset(address)); }
+    void vectorLoad64Splat(Address address, FPRegisterID dest)
+    {
+        m_assembler.vld1(vectorLowHalf(dest), withoutOffset(address));
+        m_assembler.vmov(vectorHighHalf(dest), vectorLowHalf(dest));
+    }
+
+    void vectorLoad32Zero(Address address, FPRegisterID dest)
+    {
+        m_assembler.vmov_i32Zero(vectorRegister(dest));
+        m_assembler.vld1_element(SIMDLane::i32x4, vectorLowHalf(dest), 0, withoutOffset(address));
+    }
+    void vectorLoad64Zero(Address address, FPRegisterID dest)
+    {
+        m_assembler.vmov_i32Zero(vectorHighHalf(dest));
+        m_assembler.vld1(vectorLowHalf(dest), withoutOffset(address));
+    }
+    void vectorLoad64Extend(SIMDInfo info, Address address, FPRegisterID dest)
+    {
+        m_assembler.vld1(vectorLowHalf(dest), withoutOffset(address));
+        vectorExtendLow(info, dest, dest);
+    }
+
+    void vectorLoadLane(SIMDLane lane, Address address, TrustedImm32 laneIndex, FPRegisterID dest)
+    {
+        if (elementByteSize(lane) == 8)
+            m_assembler.vld1(vectorHalf(dest, lane, laneIndex), withoutOffset(address));
+        else
+            m_assembler.vld1_element(lane, vectorHalf(dest, lane, laneIndex), elementInHalf(lane, laneIndex), withoutOffset(address));
+    }
+    void vectorStoreLane(SIMDLane lane, FPRegisterID src, Address address, TrustedImm32 laneIndex)
+    {
+        if (elementByteSize(lane) == 8)
+            m_assembler.vst1(vectorHalf(src, lane, laneIndex), withoutOffset(address));
+        else
+            m_assembler.vst1_element(lane, vectorHalf(src, lane, laneIndex), elementInHalf(lane, laneIndex), withoutOffset(address));
+    }
+
+    void vectorSplat(SIMDLane lane, RegisterID src, FPRegisterID dest) { m_assembler.vdup(lane, vectorRegister(dest), src); }
+    void vectorSplatInt8(RegisterID src, FPRegisterID dest) { vectorSplat(SIMDLane::i8x16, src, dest); }
+    void vectorSplatInt64(RegisterID srcHi, RegisterID srcLo, FPRegisterID dest)
+    {
+        m_assembler.vmov(vectorLowHalf(dest), srcLo, srcHi);
+        m_assembler.vmov(vectorHighHalf(dest), vectorLowHalf(dest));
+    }
+    void vectorSplat(SIMDLane lane, FPRegisterID src, FPRegisterID dest)
+    {
+        if (lane == SIMDLane::f32x4) {
+            m_assembler.vdup(lane, vectorRegister(dest), src, 0);
+            return;
+        }
+        ASSERT(lane == SIMDLane::f64x2);
+        m_assembler.vmov(vectorLowHalf(dest), src);
+        m_assembler.vmov(vectorHighHalf(dest), src);
+    }
+
+    void vectorExtractLane(SIMDLane lane, SIMDSignMode signMode, TrustedImm32 laneIndex, FPRegisterID src, RegisterID dest)
+    {
+        m_assembler.vmovFromElement(signMode, lane, dest, vectorHalf(src, lane, laneIndex), elementInHalf(lane, laneIndex));
+    }
+    void vectorExtractLaneInt64(TrustedImm32 laneIndex, FPRegisterID src, RegisterID destHi, RegisterID destLo)
+    {
+        m_assembler.vmov(destLo, destHi, vectorHalf(src, SIMDLane::i64x2, laneIndex));
+    }
+    void vectorExtractLane(SIMDLane lane, TrustedImm32 laneIndex, FPRegisterID src, FPRegisterID dest)
+    {
+        if (lane == SIMDLane::f64x2)
+            m_assembler.vmov(dest, vectorHalf(src, lane, laneIndex));
+        else
+            m_assembler.vdup(lane, dest, vectorHalf(src, lane, laneIndex), elementInHalf(lane, laneIndex)); // d16 to d31 have no s registers.
+    }
+
+    void vectorReplaceLane(SIMDLane lane, TrustedImm32 laneIndex, RegisterID src, FPRegisterID dest)
+    {
+        m_assembler.vmovToElement(lane, vectorHalf(dest, lane, laneIndex), elementInHalf(lane, laneIndex), src);
+    }
+    void vectorReplaceLaneInt64(TrustedImm32 laneIndex, RegisterID srcHi, RegisterID srcLo, FPRegisterID dest)
+    {
+        m_assembler.vmov(vectorHalf(dest, SIMDLane::i64x2, laneIndex), srcLo, srcHi);
+    }
+    void vectorReplaceLane(SIMDLane, TrustedImm32 laneIndex, FPRegisterID src, FPRegisterID dest);
+
+    void vectorAnd(FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vand(vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorAndnot(FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vbic(vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorOr(FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vorr(vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorXor(FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.veor(vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorNot(FPRegisterID input, FPRegisterID dest) { m_assembler.vmvn(vectorRegister(dest), vectorRegister(input)); }
+    void vectorBitwiseSelect(FPRegisterID left, FPRegisterID right, FPRegisterID selector, FPRegisterID dest);
+
+    void vectorAdd(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest);
+    void vectorSub(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest);
+    void vectorMul(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest); // Not for i64x2.
+    void vectorMulInt64(FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2);
+    void vectorMulInt64OfUInt32(FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch); // For elements that are known to be less than 2^32.
+    void vectorDiv(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    void vectorMin(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    void vectorMax(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    void vectorPmin(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    void vectorPmax(SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    void vectorAbs(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch);
+    void vectorNeg(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch);
+    void vectorSqrt(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch);
+
+    void vectorAddSat(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vqadd(info.signMode, info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorSubSat(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vqsub(info.signMode, info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorAvgRound(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vrhadd(SIMDSignMode::Unsigned, info.lane, vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorMulSat(FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vqrdmulh(SIMDLane::i16x8, vectorRegister(dest), vectorRegister(left), vectorRegister(right)); }
+    void vectorPopcnt(FPRegisterID input, FPRegisterID dest) { m_assembler.vcnt(vectorRegister(dest), vectorRegister(input)); }
+
+    // The count is taken modulo nothing: it has to be less than the size of the elements, and more than 0 to the right.
+    void vectorShl8(SIMDInfo info, FPRegisterID input, TrustedImm32 shift, FPRegisterID dest) { m_assembler.vshl(info.lane, vectorRegister(dest), vectorRegister(input), static_cast<unsigned>(shift.m_value)); }
+    void vectorSshr8(SIMDInfo info, FPRegisterID input, TrustedImm32 shift, FPRegisterID dest) { m_assembler.vshr(SIMDSignMode::Signed, info.lane, vectorRegister(dest), vectorRegister(input), static_cast<unsigned>(shift.m_value)); }
+    void vectorUshr8(SIMDInfo info, FPRegisterID input, TrustedImm32 shift, FPRegisterID dest) { m_assembler.vshr(SIMDSignMode::Unsigned, info.lane, vectorRegister(dest), vectorRegister(input), static_cast<unsigned>(shift.m_value)); }
+    void vectorSshl(SIMDInfo info, FPRegisterID input, FPRegisterID shift, FPRegisterID dest) { m_assembler.vshl(SIMDSignMode::Signed, info.lane, vectorRegister(dest), vectorRegister(input), vectorRegister(shift)); }
+    void vectorUshl(SIMDInfo info, FPRegisterID input, FPRegisterID shift, FPRegisterID dest) { m_assembler.vshl(SIMDSignMode::Unsigned, info.lane, vectorRegister(dest), vectorRegister(input), vectorRegister(shift)); }
+
+    void compareIntegerVector(RelationalCondition, SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    void compareFloatingPointVector(DoubleCondition, SIMDInfo, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+
+    // As for other processors, info describes the result of an extension or a long multiplication, but the operands of vectorExtaddPairwise and vectorNarrow.
+    void vectorExtendLow(SIMDInfo info, FPRegisterID input, FPRegisterID dest) { m_assembler.vmovl(info.signMode, narrowedLane(info.lane), vectorRegister(dest), vectorLowHalf(input)); }
+    void vectorExtendHigh(SIMDInfo info, FPRegisterID input, FPRegisterID dest) { m_assembler.vmovl(info.signMode, narrowedLane(info.lane), vectorRegister(dest), vectorHighHalf(input)); }
+    void vectorMulLow(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vmull(info.signMode, narrowedLane(info.lane), vectorRegister(dest), vectorLowHalf(left), vectorLowHalf(right)); }
+    void vectorMulHigh(SIMDInfo info, FPRegisterID left, FPRegisterID right, FPRegisterID dest) { m_assembler.vmull(info.signMode, narrowedLane(info.lane), vectorRegister(dest), vectorHighHalf(left), vectorHighHalf(right)); }
+    void vectorExtaddPairwise(SIMDInfo info, FPRegisterID input, FPRegisterID dest) { m_assembler.vpaddl(info.signMode, info.lane, vectorRegister(dest), vectorRegister(input)); }
+    void vectorNarrow(SIMDInfo, FPRegisterID lower, FPRegisterID upper, FPRegisterID dest, FPRegisterID scratch);
+    void vectorDotProduct(FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+
+    // dest must not be input's register, and scratch2 neither. Rounding f64x2 also changes both temporary core registers.
+    void vectorCeil(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2);
+    void vectorFloor(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2);
+    void vectorTrunc(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2);
+    void vectorNearest(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2);
+
+    void vectorConvert(SIMDInfo info, FPRegisterID input, FPRegisterID dest) { m_assembler.vcvt_i32ToF32(info.signMode, vectorRegister(dest), vectorRegister(input)); }
+    void vectorConvertLow(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch);
+    void vectorTruncSat(SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch);
+    void vectorPromote(FPRegisterID input, FPRegisterID dest, FPRegisterID scratch);
+    void vectorDemote(FPRegisterID input, FPRegisterID dest, FPRegisterID scratch);
+
+    void vectorSwizzle(FPRegisterID input, FPRegisterID control, FPRegisterID dest, FPRegisterID scratch);
+
+    // Emits a shuffle that needs no table of indices, or nothing and returns false. dest must not be left's or right's register.
+    bool tryVectorShuffle(v128_t pattern, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    // Looks up the bytes of control in registerCount vectors with names in a row. An index outside gives 0, or dest's byte with AndKeep.
+    void vectorTableLookup(FPRegisterID firstTable, unsigned registerCount, FPRegisterID control, FPRegisterID dest);
+    void vectorTableLookupAndKeep(FPRegisterID table, FPRegisterID control, FPRegisterID dest);
+
+    void vectorAnyTrue(FPRegisterID input, RegisterID dest, FPRegisterID scratch);
+    void vectorAllTrue(SIMDInfo, FPRegisterID input, RegisterID dest, FPRegisterID scratch);
+    void vectorBitmask(SIMDInfo, FPRegisterID input, RegisterID dest, FPRegisterID scratch);
+    // Zero jumps if the answer would be 0, NonZero if it would be 1.
+    Jump branchVectorAnyTrue(ResultCondition, FPRegisterID input, FPRegisterID scratch);
+    Jump branchVectorAllTrue(ResultCondition, SIMDInfo, FPRegisterID input, FPRegisterID scratch);
+
+private:
+    static FPRegisterID vectorHalf(FPRegisterID name, SIMDLane lane, TrustedImm32 laneIndex)
+    {
+        ASSERT(static_cast<unsigned>(laneIndex.m_value) < elementCount(lane));
+        return laneIndex.m_value < elementCount(lane) / 2 ? vectorLowHalf(name) : vectorHighHalf(name);
+    }
+    static unsigned elementInHalf(SIMDLane lane, TrustedImm32 laneIndex) { return laneIndex.m_value % (elementCount(lane) / 2); }
+
+    static bool canAddressVectorHalves(Address address) { return BoundsDoubleWordOffset::within(address.offset) && BoundsDoubleWordOffset::within(address.offset + 8); }
+
+    // VLD1 and VST1 take a register and nothing else as their address.
+    RegisterID withoutOffset(Address address)
+    {
+        if (!address.offset)
+            return address.base;
+        RegisterID scratch = getCachedAddressTempRegisterIDAndInvalidate();
+        add32(TrustedImm32(address.offset), address.base, scratch);
+        return scratch;
+    }
+    RegisterID withoutOffset(BaseIndex address)
+    {
+        RegisterID scratch = getCachedAddressTempRegisterIDAndInvalidate();
+        lshift32(address.index, TrustedImm32(address.scale), scratch);
+        add32(address.base, scratch);
+        if (address.offset)
+            add32(TrustedImm32(address.offset), scratch);
+        return scratch;
+    }
+
+    template<typename Functor> void forEachVectorHalf(const Functor& functor)
+    {
+        functor(vectorLowHalf);
+        functor(vectorHighHalf);
+    }
+    enum class RoundingMode : uint8_t { Ceil, Floor, Trunc, Nearest };
+    void vectorRound(RoundingMode, SIMDInfo, FPRegisterID input, FPRegisterID dest, FPRegisterID scratch1, FPRegisterID scratch2);
+    // ARMv7 NEON flushes subnormals. VFP uses the normal scalar floating-point mode.
+    // Only d0-d15 can be addressed as singles. First copy both inputs so the result can alias either.
+    template<typename Operation> void forEachFloat32Lane(FPRegisterID left, FPRegisterID right, FPRegisterID dest, Operation operation)
+    {
+        FPRegisterID l = vectorLowHalf(vectorScratchRegister);
+        FPRegisterID r = vectorHighHalf(vectorScratchRegister);
+        forEachVectorHalf([&](auto half) {
+            m_assembler.vmov(l, half(left));
+            m_assembler.vmov(r, half(right));
+            operation(asSingle(l), asSingle(r));
+            operation(asSingleUpper(l), asSingleUpper(r));
+            m_assembler.vmov(half(dest), l);
+        });
+    }
+
+    void vectorMinMaxFloat32(bool isMin, bool isPseudo, FPRegisterID left, FPRegisterID right, FPRegisterID dest);
+    void vectorMinMaxFloat64(bool isMin, FPRegisterID left, FPRegisterID right, FPRegisterID dest, FPRegisterID scratch);
+    void reduceVectorAnyTrue(FPRegisterID input, RegisterID dest, FPRegisterID scratch);
+    ResultCondition reduceVectorAllTrue(SIMDInfo, FPRegisterID input, RegisterID dest, FPRegisterID scratch);
+
+public:
+#else // CPU(ARM_NEON)
     void storeVector(FPRegisterID, Address)
     {
         UNREACHABLE_FOR_PLATFORM();
@@ -2469,7 +2763,7 @@ public:
     {
         UNREACHABLE_FOR_PLATFORM();
     }
-    
+
     void loadVector(TrustedImmPtr, FPRegisterID)
     {
         UNREACHABLE_FOR_PLATFORM();
@@ -2479,6 +2773,8 @@ public:
     {
         UNREACHABLE_FOR_PLATFORM();
     }
+#endif // CPU(ARM_NEON)
+
 private:
     Jump makeFPBranch(DoubleCondition cond)
     {

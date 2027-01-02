@@ -1006,6 +1006,12 @@ PartialResult BBQJIT::addLocal(Type type, uint32_t numberOfLocals)
     // This is probably not ideal, we have infrastructure to support binding locals to registers, but
     // we currently can't track local versioning (meaning we can get SSA-style issues where assigning
     // to a local also updates all previous uses).
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (m_parser->typeOfLocal(localIndex).isV128()) {
+        emitGetVectorLocal(localIndex, result);
+        return { };
+    }
+#endif
     result = topValue(m_parser->typeOfLocal(localIndex).kind);
     Location resultLocation = allocate(result);
     emitLoad(Value::fromLocal(m_parser->typeOfLocal(localIndex).kind, localIndex), resultLocation);
@@ -1015,6 +1021,12 @@ PartialResult BBQJIT::addLocal(Type type, uint32_t numberOfLocals)
 
 [[nodiscard]] PartialResult BBQJIT::setLocal(uint32_t localIndex, Value value)
 {
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (m_parser->typeOfLocal(localIndex).isV128()) {
+        emitSetVectorLocal(localIndex, value);
+        return { };
+    }
+#endif
     if (!value.isConst())
         loadIfNecessary(value);
     Value local = Value::fromLocal(m_parser->typeOfLocal(localIndex).kind, localIndex);
@@ -1028,6 +1040,12 @@ PartialResult BBQJIT::addLocal(Type type, uint32_t numberOfLocals)
 [[nodiscard]] PartialResult BBQJIT::teeLocal(uint32_t localIndex, Value value, Value& result)
 {
     auto type = m_parser->typeOfLocal(localIndex);
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (type.isV128()) {
+        emitTeeVectorLocal(localIndex, value, result);
+        return { };
+    }
+#endif
     Value local = Value::fromLocal(type.kind, localIndex);
     if (value.isConst()) {
         Location localLocation = locationOf(local);
@@ -4470,6 +4488,54 @@ void BBQJIT::returnValuesFromCall(Vector<Value, N>& results, const RTT& function
     }
 }
 
+void BBQJIT::emitTailCallShuffle(Vector<Value, 8>& sources, Vector<Location, 8>& destinations, int32_t frameOffset)
+{
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    // A v128 can cover two pending moves. Breaking both cycles with d14 would overwrite
+    // part of q7. Stage the stack outputs in the ordinary outgoing argument area, below
+    // all local and temporary slots. Only register destinations then need a parallel move.
+    if (std::ranges::any_of(sources, [](Value value) { return value.type() == TypeKind::V128; })
+        && std::ranges::any_of(destinations, [](Location location) { return location.isStack(); })) {
+        struct Transfer {
+            TypeKind type;
+            Location staging;
+            Location target;
+        };
+        Vector<Transfer, 8> transfers;
+        size_t remaining = 0;
+        for (size_t i = 0; i < sources.size(); ++i) {
+            Location target = destinations[i];
+            if (!target.isStack()) {
+                sources[remaining] = sources[i];
+                destinations[remaining++] = target;
+                continue;
+            }
+            // The target is relative to the new FP. Omit the saved FP and PC as in
+            // the normal caller layout. This also puts the indirect callee in its own slot.
+            int32_t offset = target.asStackOffset() - frameOffset - static_cast<int32_t>(sizeof(CallerFrameAndPC));
+            ASSERT(offset >= 0);
+            Location staging = Location::fromStack(offset - static_cast<int32_t>(m_frameSize));
+            ASSERT(staging.asStackOffset() < target.asStackOffset());
+            emitMove(sources[i], staging);
+            transfers.append(Transfer { sources[i].type(), staging, target });
+        }
+        sources.shrink(remaining);
+        destinations.shrink(remaining);
+        emitShuffle(sources, destinations);
+        // All destinations are displaced upwards by the same amount.
+        std::sort(transfers.begin(), transfers.end(), [](const Transfer& a, const Transfer& b) {
+            return a.target.asStackOffset() > b.target.asStackOffset();
+        });
+        for (auto& transfer : transfers)
+            emitMoveMemory(transfer.type, transfer.staging, transfer.target);
+        return;
+    }
+#else
+    UNUSED_PARAM(frameOffset);
+#endif
+    emitShuffle(sources, destinations);
+}
+
 void BBQJIT::emitTailCall(FunctionSpaceIndex functionIndexSpace, const RTT& signature, ArgumentList& arguments)
 {
     bool isImport = m_info.isImportedFunctionFromFunctionIndexSpace(functionIndexSpace);
@@ -4509,7 +4575,7 @@ void BBQJIT::emitTailCall(FunctionSpaceIndex functionIndexSpace, const RTT& sign
             if (!arguments[i].value().isConst()) {
                 Location loc = locationOf(arguments[i]);
                 if (loc.isStack())
-                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(sizeof(Register)));
+                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(std::max<size_t>(sizeof(Register), arguments[i].value().size())));
             }
         }
         Checked<int32_t> topSourceOffsetFromFP = static_cast<int32_t>(roundUpToMultipleOf<stackAlignmentBytes()>(topSource));
@@ -4562,7 +4628,7 @@ void BBQJIT::emitTailCall(FunctionSpaceIndex functionIndexSpace, const RTT& sign
         }
     }
 
-    emitShuffle(resolvedArguments, parameterLocations);
+    emitTailCallShuffle(resolvedArguments, parameterLocations, tailCallStackOffsetFromFP);
 
 #if CPU(ARM64E)
     JIT_COMMENT(m_jit, "Untag our return PC");
@@ -4766,7 +4832,7 @@ void BBQJIT::emitIndirectTailCall(const char* opcode, const Value& callee, GPRRe
             if (!arguments[i].value().isConst()) {
                 Location loc = locationOf(arguments[i]);
                 if (loc.isStack())
-                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(sizeof(Register)));
+                    topSource = std::max(topSource, loc.asStackOffset() + static_cast<int32_t>(std::max<size_t>(sizeof(Register), arguments[i].value().size())));
             }
         }
         Checked<int32_t> topSourceOffsetFromFP = static_cast<int32_t>(roundUpToMultipleOf<stackAlignmentBytes()>(topSource));
@@ -4851,7 +4917,7 @@ void BBQJIT::emitIndirectTailCall(const char* opcode, const Value& callee, GPRRe
         }
     }
 
-    emitShuffle(resolvedArguments, parameterLocations);
+    emitTailCallShuffle(resolvedArguments, parameterLocations, tailCallStackOffsetFromFP);
 
 #if CPU(ARM64E)
     JIT_COMMENT(m_jit, "Untag our return PC");
@@ -5037,6 +5103,10 @@ WasmOrigin BBQJIT::origin()
 ALWAYS_INLINE void BBQJIT::willParseOpcode()
 {
     OpType currentOpcode = m_parser->currentOpcode();
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (!keepsKnownVectors(currentOpcode))
+        forgetKnownVectors();
+#endif
     switch (currentOpcode) {
     case OpType::Ext1:
     case OpType::ExtGC:
@@ -5642,6 +5712,9 @@ void BBQJIT::emitShuffle(Vector<Value, N, OverflowHandler>& srcVector, Vector<Lo
         srcVector.append(Value::pinned(TypeKind::I32, half(src, true)));
         dstVector.append(half(dst, true));
     }
+#if ENABLE(WEBASSEMBLY_SIMD)
+    splitVectorsIfTheyOverlapByHalf(srcVector, dstVector);
+#endif
 #endif
 
     // For multi-value return, a parallel move might be necessary. This is comparatively complex
@@ -5685,6 +5758,11 @@ Location BBQJIT::allocateWithHint(Value value, Location hint)
 {
     if (value.isPinned())
         return value.asPinned();
+
+#if ENABLE(WEBASSEMBLY_SIMD) && CPU(ARM_THUMB2)
+    if (m_usesSIMD && value.isFloat())
+        hint = registerForVector(hint);
+#endif
 
     Location result;
     if (value.isFloat())

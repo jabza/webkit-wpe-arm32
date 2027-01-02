@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2013, 2014 Apple Inc. All rights reserved.
+ * Copyright (c) 2026 ViieeS (the part for CPU(ARM_THUMB2), MIT License: see LICENSE.md)
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions

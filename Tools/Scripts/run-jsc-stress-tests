@@ -621,7 +621,7 @@ $isFTLPlatform = !($architecture == "x86" || $architecture == "mips" || $archite
 # Special case armv7 and windows, we want to run the wasm tests temporarily without B3/Air support
 $isWasmPlatform = (not $cloop) && $jitTests && ($isFTLPlatform || $architecture == "arm" || ($hostOS == "windows" && $architecture == "x86_64"))
 $isOMGPlatform = $isFTLPlatform
-$isSIMDPlatform = $isWasmPlatform && ($architecture == "arm64" || $architecture == "x86_64")
+$isSIMDPlatform = $isWasmPlatform && ($architecture == "arm64" || $architecture == "x86_64" || ($architecture == "arm" && ENV["JSC_useWasmSIMD"] == "1"))
 
 $skipLockdown = false
 $skipMiniMode = false

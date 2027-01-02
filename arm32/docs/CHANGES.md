@@ -22,6 +22,7 @@ This needs the history, so clone with `--filter=blob:none` instead of `--depth 1
 | Regular expressions are compiled. 2.52 didn't do that on 32-bit | "Regular expressions are compiled on 32-bit too" |
 | `/\u212a/i` no longer finds a `k`. This one is wrong on 64-bit as well | "Yarr's interpreter: a letter without twins matches only itself" |
 | 52 million instructions less at every start | "Make the list of all time zones when it's first needed" |
+| Code is compiled in the background on a Linux before 3.11 too | "Know a Cortex-A7 or newer by its name when the kernel says nothing about LPAE" |
 
 ### Building JSCOnly
 
@@ -40,19 +41,21 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 
 ## The browser around it
 
-| What | From |
-|---|---|
-| CSS selectors are compiled on 32-bit ARM too | robin-webos, and us |
-| Scrolling by script doesn't lay out every sticky box | WebKit's pull request 82406 |
-| Memory isn't tidied up at every look, and a page isn't ended because of one short peak | robin-webos |
-| No download buffer for video when the disk cache for media is off | robin-webos |
-| WebCodecs no longer crashes on 32-bit | robin-webos |
-| OpenGL starts only when the settings want it | Us |
-| The accessibility bus can be left out (`USE_ATSPI=OFF`) | Us |
-| A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | Us |
-| Recordings of a microphone aren't empty and have the right length | Us |
-| A film that a page feeds in pieces (Media Source, as on YouTube) keeps 5 to 10 seconds ready instead of 0.2, so it goes on while the page is busy. Checked with other limits on x86-64 only, not yet built or run on ARM | Us |
-| A film that goes past the page to the screen (hole punching) gets its hole without a GPU too, also in full screen and before it plays. So a program can lay the film behind the page, and a site's buttons and shades look right over it. Checked with the same steps patched into an x86-64 build, not yet built or run on ARM | Us |
+| What | On by itself? | From |
+|---|---|---|
+| CSS selectors are compiled, on chips that can divide: not on a Cortex-A5, A8 or A9 | Yes. `WEBKIT_DISABLE_CSS_JIT=1` in the environment turns it off | robin-webos, and us |
+| Scrolling by script doesn't lay out every sticky box | Yes | WebKit's pull request 82406, which nobody there had reviewed by 31 December 2026 |
+| A page whose memory is looked at every few seconds isn't tidied up at every look, nor ended because of one short peak. See below | Only if the program sets a shorter poll interval than WebKit's 30 seconds | robin-webos |
+| No download buffer for video | `WPE_SHELL_DISABLE_MEDIA_DISK_CACHE=1` in the environment | robin-webos |
+| WebCodecs no longer crashes on 32-bit | Yes | robin-webos |
+| OpenGL starts only when the settings want it | Yes | Us |
+| The accessibility bus can be left out | `-DUSE_ATSPI=OFF` when building. `small.cmake` sets it | Us |
+| A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | `process-swap-on-cross-site-navigation-enabled` set to `FALSE` when it makes its `WebKitWebContext` | Us |
+| Recordings of a microphone aren't empty and have the right length | Yes | Us |
+| A film that a page feeds in pieces (Media Source, as on YouTube) keeps 5 to 10 seconds ready instead of 0.2, so it goes on while the page is busy. Checked with other limits on x86-64 only, not yet built or run on ARM | Yes | Us |
+| A film that goes past the page to the screen (hole punching) gets its hole without a GPU too, also in full screen and before it plays. So a program can lay the film behind the page, and a site's buttons and shades look right over it. Checked with the same steps patched into an x86-64 build, not yet built or run on ARM | With a video sink that shows films itself, such as `WEBKIT_GST_HOLE_PUNCH_QUIRK=westeros`, and accelerated compositing off | Us |
+
+**Memory.** With the usual poll interval of 30 seconds everything is as in WebKit. If a program sets a shorter one (`webkit_memory_pressure_settings_set_poll_interval`), the same tidying up comes at most every 29 seconds. With 5 seconds or less, a page above its kill limit is ended at the third look in a row, or at once when it's an eighth above. The message of the first commit speaks of a browser with 512 MB and a look every second; that was the device it was made for, not this repository's default.
 
 ### Snapdragon 205
 
@@ -73,3 +76,16 @@ We'd like a second pair of eyes on these:
 ## Thanks
 
 [robin-webos](https://github.com/mihai2mn/robin-webos) brings JavaScript's compilers back on WPE WebKit 2.54.3 for a television, and tested that on the real thing. What we took over keeps its authors' names. Some of it began in [webos-browser-lab](https://github.com/ViieeS/webos-browser-lab).
+
+### WebAssembly JavaScript Promise Integration
+
+ARM Thumb-2 uses WebKit's JSPI preference. `JSC_useJSPI=0` disables it in
+the shell. The 32-bit per-VM budget for suspended stacks defaults to 16 MiB
+(`maxEvacuatedStackUsage`). See [JSPI](JSPI.md) and [tests](TESTS.md#jspi-on-arm32).
+
+### Fixed-width Wasm SIMD
+
+The ARM32 JSC and WPE preference defaults stay off pending hardware
+measurements. Use `JSC_useWasmSIMD=1` for opt-in JSC shell tests.
+Relaxed SIMD remains off. See [SIMD](SIMD.md) and
+[combined tests](TESTS.md#simd-and-jspi-together).

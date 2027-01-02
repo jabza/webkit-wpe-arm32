@@ -19,6 +19,15 @@ The profile leaves existing cache values alone. Use a fresh build directory.
 enables the regular expression JIT. Test with `cmake -P arm32/test/msm8905.cmake`.
 No claim about Adreno acceleration or memory use on hardware.
 
+## Who builds for what
+
+Each project builds its own copy of the one engine, and writes its line here.
+
+| Project | Chip | Kernel | C library | Graphics driver |
+|---|---|---|---|---|
+| OX62 | Cortex-A7, Mali-400 | Linux 6.18 | glibc | Mesa's Lima |
+| OpenFlip | Snapdragon 205 (MSM8905), Cortex-A7, Adreno 304 | Linux 6.18.71 | glibc | Software rendering with shared memory by default. Mesa 26.2.8 Freedreno (FD304) is experimental and untested on the phone. |
+
 ## Processors
 
 Put these into your toolchain file or `CMAKE_C_FLAGS`, `CMAKE_CXX_FLAGS` and `CMAKE_ASM_FLAGS`.
@@ -26,22 +35,27 @@ Put these into your toolchain file or `CMAKE_C_FLAGS`, `CMAKE_CXX_FLAGS` and `CM
 | Chip | Options | State |
 |---|---|---|
 | Cortex-A7 | `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -mthumb` | Used for everything so far, in an emulator |
-| Cortex-A8, A9 | `-mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -mthumb` | Not tried |
-| Cortex-A5, A12, A15, A17 | `-mcpu=cortex-a15 -mfpu=neon-vfpv4 -mfloat-abi=hard -mthumb` | Not tried |
+| Cortex-A12, A15, A17 | `-mcpu=cortex-a15 -mfpu=neon-vfpv4 -mfloat-abi=hard -mthumb` | Not tried |
+| Cortex-A5 | `-mcpu=cortex-a5 -mfpu=neon-vfpv4 -mfloat-abi=hard -mthumb` | Not tried. CSS selectors aren't compiled, and JavaScript not in the background |
+| Cortex-A8, A9 | `-mcpu=cortex-a8` or `-mcpu=cortex-a9`, with `-mfpu=neon -mfloat-abi=hard -mthumb` | Not tried. The same two are missing |
 | Cortex-A53 in 32-bit mode | `-mcpu=cortex-a53 -mfpu=neon-fp-armv8 -mfloat-abi=hard -mthumb` | Not tried |
 
-- **Compile with clang.** Skia, which paints the pages, only uses NEON with clang. If your system's C++ library is from GCC 16, it has to be clang 20 or later.
+- **Mind the division.** A Cortex-A5, A8 or A9 can't divide whole numbers. Built with a Cortex-A7's or A15's options, the engine ends with "illegal instruction" there.
+- **Compile with clang.** Nearly all tests here ran with clang 18. The engine built by GCC 16 passed [some](../docs/TESTS.md#openflip-msm8905-profile); nobody has tested a browser built by GCC. Clang 18 can't read the C++ library of GCC 16; clang 20 can.
 - **`-O2` rather than `-O3`** on chips with small caches. A Cortex-A7 has 32 KB for code per core.
+- **Compiling in the background** needs a chip with LPAE, which a Cortex-A5, A8 and A9 don't have. Linux before 3.11 doesn't say whether the chip has it, so there the engine looks up the chip's name: Arm's own Cortex-A7, A12, A15, A17 and the 64-bit ones count as having it, another maker's chip as not. `jsc --dumpOptions=2 2>&1 | grep useConcurrentJIT` shows what it found. Nobody has run this engine on such an old kernel.
 
 ## Graphics
 
 | Chip | What it has | State |
 |---|---|---|
-| Mali-400, 450 (Mesa's Lima) | OpenGL ES 2, so WebGL 1 | Runs with Mesa's software driver limited to ES 2. Being measured |
+| Mali-400, 450 (Mesa's Lima) | OpenGL ES 2, so WebGL 1 | Not tried on the chip. Runs with Mesa's software driver limited to ES 2 |
 | Adreno 300 (Mesa's Freedreno) | OpenGL ES 3 | Not tried |
 
 ## Adding one
 
+Take [msm8905.cmake](msm8905.cmake) as the pattern: a file named after the chip that includes `arm32.cmake`, passed to CMake with `-C`. The compiler options go into your toolchain file. A chip that only needs compiler options needs no file, just a row above.
+
 A profile may choose options, compiler flags and sizes of caches. It may not change what other chips get. Where the engine can see at run time what the chip has, it should, rather than needing a profile.
 
-A chip counts as supported when somebody has run `arm32/test/no-c-loop.sh` and a part of the tests on a real one. Until then the table says "not tried".
+A chip counts as supported when somebody has run the three commands under [On a real chip](../docs/TESTS.md#on-a-real-chip). Until then the table says "not tried".

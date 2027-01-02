@@ -1,0 +1,42 @@
+# Tests that fail here, and why. Read by tests.py, which ends with an error for any other. One a line, as tests.py names them;
+# with a mode behind it, only that one fails. None of it is a wrong result of a compiler. Take a line out when its test passes.
+# The eager options were only tried on every second file, so they may show one that isn't here yet.
+
+# Asks for LOLJIT, a compiler that only 64-bit has. 2.52 ends the same way
+stress/async-iterator-open-next-loljit.js
+# Wants an object to be gone at once. An old pointer on the stack keeps it a little longer
+stress/finalization-registry-dead-token-key-is-pruned.js
+# The DFG compiles a function 3 times and the test allows 2. 64-bit does the same with these options; with its own the test passes
+stress/for-of-const-closure-captured-tier-up.js eager
+
+
+# Want more address space than 32 bits have. 2.52 the same
+wasm/js-api/memory-toResizableBuffer.js
+wasm/stress/omg-cross-instance-indirect-call-bounds-checking-size.js
+wasm/stress/tail-call-unused-pins.js
+# Waits for OMG, which 32-bit doesn't have
+wasm/stress/retired-bbq-caller-direct-call-repatch.js
+# Instructions that only 64-bit has
+wasm/stress/wide-arithmetic-const-inputs.js
+wasm/stress/wide-arithmetic.js
+
+# Fail on a 64-bit WebKit too, or need a program of their own
+wasm/ipint-tests/ipint-test-gc-starter.js
+wasm/stress/bbq-osr-with-exceptions.js
+wasm/stress/block-signature-create-adhoc-type-definition.js
+wasm/v8/exceptions-externref.js
+wasm/v8/exceptions-rethrow.js
+wasm/v8/exceptions-utils.js
+wasm/v8/exceptions.js
+
+# WebKit's own list (JSTests/es6.yaml) expects these to fail
+es6/Promise_Promise.all.js
+es6/Promise_Promise.all_generic_iterables.js
+es6/Promise_Promise.race.js
+es6/Promise_Promise.race_generic_iterables.js
+es6/Promise_is_subclassable_Promise.all.js
+es6/Promise_is_subclassable_Promise.race.js
+es6/Proxy_enumerate_handler.js
+es6/Reflect_Reflect.enumerate.js
+es6/miscellaneous_no_assignments_allowed_in_for-in_head.js
+es6/typed_arrays_correct_prototype_chains.js

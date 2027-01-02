@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """speed.py NAME JSC-COMMAND [WHAT ...]: counted ARM instructions, in millions and less those of an empty program, of bench.js's
 pieces and of SunSpider, V8's suite and JetStream 2 (Octane among it) out of WebKit's PerformanceTests: all threads, and the main thread
-alone. Into $WORK/log/speed-NAME.txt; what is there isn't run again. Counted by nocloop/insn.so, so a busy PC hardly matters.
+alone. Into $WORK/log/speed-NAME.txt; what is there isn't run again, so take a new NAME after a change. Counted by nocloop/insn.so, which
+nocloop/build.sh makes, so a busy PC hardly matters. Ends with 1 if anything failed, with 2 if it could not count.
 speed.py --compare NAME OTHER: the two side by side. PerformanceTests is left out here: arm32/fetch.sh PerformanceTests/JetStream2
 PerformanceTests/SunSpider brings it into $WORK/more. PERF= another one; OPT= options for jsc."""
 import glob, os, re, subprocess, sys
@@ -12,6 +13,7 @@ def pieces():
     yield 'start', H, ['bench.js', '--', 'empty']
     for n in re.findall(r'^    (\w+)\(\) \{', open(H + '/bench.js').read(), re.M):
         if n != 'empty': yield 'bench ' + n, H, ['bench.js', '--', n]
+    if not os.path.isdir(P + '/JetStream2'): print('only bench.js, as ' + P + ' is missing: arm32/fetch.sh PerformanceTests/JetStream2 PerformanceTests/SunSpider'); return
     for s, d in (('sunspider', '/SunSpider/tests/sunspider-1.0.2'), ('v8', '/SunSpider/tests/v8-v6')):
         for f in sorted(glob.glob(P + d + '/*.js')): yield s + ' ' + os.path.basename(f)[:-3].replace('v8-', ''), P + d, [f]
     for l in JET.strip().splitlines(): # JetStream 2 has Octane, what was in Kraken (SeaMonster), ARES-6 and RexBench
@@ -57,15 +59,18 @@ def read(name):
     return {l[0]: (float(l[1]), float(l[2])) for l in (l.rstrip('\n').split('\t') for l in open(f))} if os.path.exists(f) else {}
 
 def count(jsc, name, d, args):
-    c = f'{W}/tmp/in-{name}'; plug = os.environ.get('COUNT', H + '/nocloop/insn.so')
+    c = f'{W}/tmp/in-{name}'
     if os.path.exists(c): os.unlink(c)
     e = {**os.environ, 'QEMU_MORE': f'-plugin {plug},to={c}', 'P': f'-plugin {plug},to={c}'}
-    try: r = subprocess.run([*jsc.split(), *os.environ.get('OPT', '').split(), *args], cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=3600); bad = r.returncode and f'exit {r.returncode}: ' + r.stdout[-300:].decode(errors='replace')
+    try: r = subprocess.run([*jsc, *os.environ.get('OPT', '').split(), *args], cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=3600); bad = r.returncode and f'exit {r.returncode}: ' + r.stdout[-300:].decode(errors='replace')
     except subprocess.TimeoutExpired: bad = 'no end after an hour'
+    if not bad and not os.path.exists(c): bad = 'nothing was counted: does ' + jsc[0] + ' hand QEMU_MORE to QEMU?'
     if bad: print(args[0] if len(args) == 1 else args[1], bad); return None
     a = open(c).read().split(); return int(a[0]) / 1e6, int(a[1]) / 1e6
 
+plug = os.path.abspath(os.environ.get('COUNT') or H + '/nocloop/insn.so')
 def main():
+    if len(sys.argv) < 3: print(__doc__); sys.exit(2)
     if sys.argv[1] == '--compare':
         a, b = read(sys.argv[2]), read(sys.argv[3]); t = [1, 1, 0]
         for k in a:
@@ -73,12 +78,18 @@ def main():
             r = [a[k][i] / b[k][i] for i in (0, 1)]; print(f'{k:36} {a[k][0]:9.1f} {b[k][0]:9.1f} {r[0]:6.2f}   main {a[k][1]:9.1f} {b[k][1]:9.1f} {r[1]:6.2f}')
             if k != 'start': t = [t[0] * r[0], t[1] * r[1], t[2] + 1]
         print(f'all together (geometric mean of {t[2]}): {t[0] ** (1 / t[2]):.3f}, main thread {t[1] ** (1 / t[2]):.3f}'); return
-    name, jsc, what = sys.argv[1], sys.argv[2], sys.argv[3:]; had = read(name); z = had.get('start', (0, 0))
+    name, jsc, what = sys.argv[1], sys.argv[2].split(), sys.argv[3:]; had = read(name); z = had.get('start', (0, 0)); new = failed = 0
+    if '/' in jsc[0]: jsc[0] = os.path.abspath(jsc[0]) # the pieces run in folders of their own
+    if not os.path.exists(plug): print(plug + ' is missing: arm32/test/nocloop/build.sh makes it'); sys.exit(2)
+    for f in ('log', 'tmp'): os.makedirs(W + '/' + f, exist_ok=True)
     with open(f'{W}/log/speed-{name}.txt', 'a') as L:
         for k, d, args in pieces():
             if k in had or what and k != 'start' and not any(re.search(x, k) for x in what): continue
-            n = count(jsc, name, d, args)
-            if k == 'start': z = n
+            n = count(jsc, name, d, args); new += 1; failed += not n
+            if k == 'start':
+                if not n: print("can't count: an empty program doesn't run"); sys.exit(2)
+                z = n
             else: n = (n[0] - z[0], n[1] - z[1]) if n else (0, 0) # 0: it failed
             L.write(f'{k}\t{n[0]:.2f}\t{n[1]:.2f}\n'); L.flush()
+    print(f'{name}: {new} counted, {failed} failed, {len(had)} were there already'); sys.exit(1 if failed else 0)
 main()

@@ -1,4 +1,4 @@
-// jsc bench.js -- NAME: one piece of fixed work per name, the same in every build; prints its result. See bench.sh.
+// jsc bench.js -- NAME: one piece of fixed work per name, the same in every build; prints its result. See speed.py.
 const B = {
     empty() { return 0; },
     objects() { // property reads and writes, small objects, methods: what pages do most

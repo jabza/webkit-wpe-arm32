@@ -3,11 +3,18 @@
 #   arm32/upstream.sh 5bc83b47b348071004f7a448ad3b07b684ffebe4 2.54.6+4
 # COMMIT is a full commit id of https://github.com/WebKit/WebKit, VERSION what the commit message calls it. The files are
 # WebKit's, unchanged: those an official WPE release has, by WPE's own list, and those also.txt names.
-# Nothing is checked out. CONTRIBUTING.md says what comes afterwards.
+# Nothing is checked out. CONTRIBUTING.md says what comes before and afterwards.
 set -euo pipefail
+stop() { echo "$*" >&2; exit 1; }
 commit=${1:?the full id of a WebKit commit}; version=${2:?what to call it}
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(git -C "$here" rev-parse --show-toplevel)"
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || stop "$commit isn't a full commit id of 40 letters and digits"
+[ "$(git rev-parse --is-shallow-repository)" = false ] || stop "This clone has no history, so git would refuse the merge afterwards. Take one made with git clone --filter=blob:none"
+git fetch -q origin +refs/heads/upstream:refs/remotes/origin/upstream
+parent=$(git rev-parse refs/remotes/origin/upstream)
+[ "$(git rev-parse -q --verify refs/heads/upstream || echo "$parent")" = "$parent" ] ||
+  stop "Your branch upstream isn't the one on the server. If it's newer, push it first; else take theirs: git branch -f upstream origin/upstream"
 url=${WEBKIT_URL:-https://github.com/WebKit/WebKit}
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
@@ -64,9 +71,8 @@ GIT_INDEX_FILE=$work/index git read-tree --empty
 GIT_INDEX_FILE=$work/index git update-index --index-info < "$work/kept"
 tree=$(GIT_INDEX_FILE=$work/index git write-tree)
 when=$(w log -1 --format=%cI "$commit")
-parent=$(git rev-parse -q --verify refs/heads/upstream || git rev-parse -q --verify refs/remotes/origin/upstream || true)
 new=$(printf 'WPE WebKit %s, unchanged\n\nWebKit/WebKit@%s of %s.\nThe files of an official WPE release, and those arm32/also.txt on main names.\n' "$version" "$commit" "${when%T*}" |
-  git commit-tree "$tree" ${parent:+-p "$parent"})
+  git commit-tree "$tree" -p "$parent")
 git update-ref refs/heads/upstream "$new"
 echo "$commit $version" > "$here/UPSTREAM"
 echo "upstream is now $new: $(wc -l < "$work/kept") files"

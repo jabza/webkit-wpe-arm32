@@ -59,8 +59,10 @@ static const Seconds s_pollInterval = 30_s;
 static constexpr Seconds s_reliefRepeatInterval = 29_s;
 
 // A large piece of video is copied several times on its way in, and the memory falls back seconds later. So one
-// measurement above the kill threshold isn't enough.
+// measurement above the kill threshold isn't enough, but only where they follow each other within seconds: with the
+// usual poll interval the process would live a minute longer.
 static constexpr unsigned s_measurementsAboveKillThresholdBeforeKill = 3;
+static constexpr Seconds s_longestPollIntervalForPassingPeaks = 5_s;
 
 static std::atomic<bool> s_hasCreatedMemoryPressureHandler { true };
 
@@ -207,8 +209,8 @@ void MemoryPressureHandler::shrinkOrDie(size_t killThreshold)
     }
 
     // An eighth above the threshold it is no passing peak any more: no waiting then.
-    bool isFarAbove = footprint >= killThreshold + killThreshold / 8;
-    if (!isFarAbove && ++m_measurementsAboveKillThreshold < s_measurementsAboveKillThresholdBeforeKill) {
+    bool mayBePassingPeak = m_configuration.pollInterval <= s_longestPollIntervalForPassingPeaks && footprint < killThreshold + killThreshold / 8;
+    if (mayBePassingPeak && ++m_measurementsAboveKillThreshold < s_measurementsAboveKillThresholdBeforeKill) {
         RELEASE_LOG(MemoryPressure, "Still above memory kill threshold, measurement %u of %u.", m_measurementsAboveKillThreshold, s_measurementsAboveKillThresholdBeforeKill);
         setMemoryUsagePolicyBasedOnFootprint(footprint);
         return;
