@@ -348,6 +348,12 @@ if (NOT HAS_RUN_WEBKIT_COMMON)
         message(FATAL_ERROR "USE_PGO_PROFILE requires Clang.")
     endif ()
 
+    # Name static functions by their file alone. With its folder in the name, they match only in a build in the same folder.
+    if ((ENABLE_LLVM_PROFILE_GENERATION OR USE_PGO_PROFILE) AND COMPILER_IS_CLANG AND NOT MSVC AND NOT USE_APPLE_INTERNAL_SDK)
+        string(PREPEND CMAKE_C_FLAGS "-mllvm -static-func-full-module-prefix=false ")
+        string(PREPEND CMAKE_CXX_FLAGS "-mllvm -static-func-full-module-prefix=false ")
+    endif ()
+
     # Phase 1: Profile Generation - build instrumented binary that writes .profraw files
     if (ENABLE_LLVM_PROFILE_GENERATION AND COMPILER_IS_CLANG AND NOT MSVC)
         include(CheckCXXSourceCompiles)
