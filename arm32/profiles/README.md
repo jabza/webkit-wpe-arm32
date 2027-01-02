@@ -7,6 +7,7 @@ One engine for all chips. What differs between them is here.
 | [arm32.cmake](arm32.cmake) | Everybody: the compilers are on, and stay on |
 | [small.cmake](small.cmake) | Devices with little memory. Optional |
 | [msm8905.cmake](msm8905.cmake) | Snapdragon 205, 512 MiB. Experimental, no chip test yet |
+| [buildroot-clang.cmake](buildroot-clang.cmake) | Whoever has Buildroot's SDK and wants clang: a toolchain file for `-DCMAKE_TOOLCHAIN_FILE`, not for `-C` |
 
 ## Snapdragon 205
 
@@ -41,7 +42,8 @@ Put these into your toolchain file or `CMAKE_C_FLAGS`, `CMAKE_CXX_FLAGS` and `CM
 | Cortex-A53 in 32-bit mode | `-mcpu=cortex-a53 -mfpu=neon-fp-armv8 -mfloat-abi=hard -mthumb` | Not tried |
 
 - **Mind the division.** A Cortex-A5, A8 or A9 can't divide whole numbers. Built with a Cortex-A7's or A15's options, the engine ends with "illegal instruction" there.
-- **Compile with clang.** Nearly all tests here ran with clang 18. The engine built by GCC 16 passed [some](../docs/TESTS.md#openflip-msm8905-profile); nobody has tested a browser built by GCC. Clang 18 can't read the C++ library of GCC 16; clang 20 can.
+- **Compile with clang.** Nearly all tests here ran with clang 18. The engine built by GCC 16 passed [some](../docs/TESTS.md#openflip-msm8905-profile); nobody has tested a browser built by GCC. Clang 18 can't read the C++ library of GCC 16; clang 20 can. [buildroot-clang.cmake](buildroot-clang.cmake) puts it on top of a Buildroot SDK, whose packages stay as they are.
+- **Drawing gains most from clang.** Skia alone on a Cortex-A7, millions of instructions for a picture of 240 x 320, counted in QEMU, not timed on a chip: a gradient 2.0 instead of GCC 16's 9.7, a picture scaled down 2.8 instead of 7.7, four cards with a shadow 0.7 instead of 1.0, a screen of text 1.2 instead of 1.5. All with `-O2`; GCC's `-Os` is slower still. Skia's makers write its inner loops for clang.
 - **`-O2` rather than `-O3`** on chips with small caches. A Cortex-A7 has 32 KB for code per core.
 - **Compiling in the background** needs a chip with LPAE, which a Cortex-A5, A8 and A9 don't have. Linux before 3.11 doesn't say whether the chip has it, so there the engine looks up the chip's name: Arm's own Cortex-A7, A12, A15, A17 and the 64-bit ones count as having it, another maker's chip as not. `jsc --dumpOptions=2 2>&1 | grep useConcurrentJIT` shows what it found. Nobody has run this engine on such an old kernel.
 

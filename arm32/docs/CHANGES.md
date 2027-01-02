@@ -52,6 +52,7 @@ the change and produced an ARM EABI5 object afterwards. This is a compile test.
 | The accessibility bus can be left out | `-DUSE_ATSPI=OFF` when building. `small.cmake` sets it | Us |
 | A program can keep all pages in one process to save memory. **Mind the risk:** a page that breaks out can then read what the last site left there | `process-swap-on-cross-site-navigation-enabled` set to `FALSE` when it makes its `WebKitWebContext` | Us |
 | Recordings of a microphone aren't empty and have the right length | Yes | Us |
+| Films build and show without GStreamer's OpenGL part (`USE_GSTREAMER_GL=OFF`) while GBM is on. A phone with a small screen needs neither its memory nor its threads | Yes | Us |
 | A film that a page feeds in pieces (Media Source, as on YouTube) can keep more than 0.2 seconds ready, so it goes on while the page is busy. With 10 it's 5 to 10 seconds. Checked with other limits on x86-64 only, not yet built or run on ARM | `WPE_MSE_QUEUE_SECONDS=10` in the environment, at most 60 | Us |
 | A film that goes past the page to the screen (hole punching) gets its hole without a GPU too, also in full screen and before it plays. So a program can lay the film behind the page, and a site's buttons and shades look right over it. Checked with the same steps patched into an x86-64 build, not yet built or run on ARM | With a video sink that shows films itself, such as `WEBKIT_GST_HOLE_PUNCH_QUIRK=westeros`, and accelerated compositing off | Us |
 
